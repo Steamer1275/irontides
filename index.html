@@ -37,7 +37,7 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = '609897cbd27042c5272e0f7ff49ba319ce34d7f9279eea364ab57f2eb4b720fd';
+window.itBuild = '87425a44092564a512abf793efe2ab14eb767cfd5cfe88dd1d8396db7a712b17';
 (function () {
 	// 1. The engine has an audio worklet report all the time how far every playing sound is: 4 % of a battle's time for something the
 	//    game never asks. A silent stand-in takes its place. And on plain http:// (a friend's address has no
@@ -340,13 +340,16 @@ window.itBuild = '609897cbd27042c5272e0f7ff49ba319ce34d7f9279eea364ab57f2eb4b720
 	}
 	// 6. Ctrl+W, the back button and a closed tab ask first while a war is on (window.ironTidesPlaying, set by the game).
 	window.addEventListener('beforeunload', (e) => { if (window.ironTidesPlaying) { e.preventDefault(); e.returnValue = ''; } });
+	// 6b. A war in this page with friends in it over WebRTC (docs/agents/n17_rtc.md): when the page goes away the game tells them at once and
+	//     writes the browser's storage (window.itOnLeave, set by the game).
+	window.addEventListener('pagehide', () => { if (window.itOnLeave) { try { window.itOnLeave(); } catch (e) { console.warn(e); } } });
 	window.addEventListener('contextmenu', (e) => e.preventDefault());
 }());
 </script>
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":33836432,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":33901276,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
