@@ -35,6 +35,9 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 <noscript>This game needs JavaScript.</noscript>
 <script>
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
+// 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
+//    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
+window.itBuild = '609897cbd27042c5272e0f7ff49ba319ce34d7f9279eea364ab57f2eb4b720fd';
 (function () {
 	// 1. The engine has an audio worklet report all the time how far every playing sound is: 4 % of a battle's time for something the
 	//    game never asks. A silent stand-in takes its place. And on plain http:// (a friend's address has no
@@ -305,13 +308,20 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 			texts.forEach((t, i) => ids.set(t, i));
 			const open = [];
 			const at_once = +new URLSearchParams(location.search).get('prep-par') || 10;
+			// The engine asks every program it is handed for its uniforms and blocks (getUniformBlockIndex, getUniformLocation). The first
+			// question about a program waits for the graphics card's answer, which waits for everything sent before it: 1.5 s of a later
+			// visit's join went into these waits (2026-12-16 night, tools/browser/joinprof.mjs). The browser keeps the answers, so the page
+			// asks once for each program as soon as it is ready, while the title screen is up. (?no-prog-info: not)
+			const info = !/[?&]no-prog-info\b/.test(location.search);
+			const finished = (prog) => { if (info) { raw.getUniformBlockIndex.call(gl, prog, 'it'); raw.getUniformLocation.call(gl, prog, 'it'); } };
+			const sweep = () => { for (let i = open.length - 1; i >= 0; i--) if (raw.getProgramParameter.call(gl, open[i], para.COMPLETION_STATUS_KHR) !== false) { finished(open[i]); open.splice(i, 1); } };
 			for (const [vs, fs, names, out] of list.programs) {
 				const key = keyOf([vs, fs], names, out);
 				if (asked.get(key) > 0) { asked.set(key, asked.get(key) - 1); continue; }
 				while (open.length >= at_once) {
 					await new Promise((f) => { setTimeout(f, 10); });
 					if (gl.isContextLost()) return;
-					for (let i = open.length - 1; i >= 0; i--) if (raw.getProgramParameter.call(gl, open[i], para.COMPLETION_STATUS_KHR) !== false) open.splice(i, 1);
+					sweep();
 				}
 				const prog = build(gl, [[gl.VERTEX_SHADER, texts[vs]], [gl.FRAGMENT_SHADER, texts[fs]]], names, out);
 				if (ready.has(key)) ready.get(key).push(prog); else ready.set(key, [prog]);
@@ -319,6 +329,11 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 				gl.flush();
 			}
 			console.log(`[page] ${list.programs.length} graphics programs under way after ${Math.round(performance.now() - t0)} ms, ${window.itHandedOut} in use already (${at_once} at once)`);
+			while (info && open.length) {     // (the last ones: their questions too)
+				await new Promise((f) => { setTimeout(f, 10); });
+				if (gl.isContextLost()) return;
+				sweep();
+			}
 		};
 		preparing = true;
 		prepare().catch((e) => console.warn('programs not prepared', e)).finally(() => { preparing = false; });
@@ -331,7 +346,7 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":32382156,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":33836432,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
