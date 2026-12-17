@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script>window.itSolo = true;</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IRON TIDES</title>
+<style>
+html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overflow: hidden; touch-action: none;
+	font-family: "Segoe UI", system-ui, sans-serif; }
+#canvas { display: block; width: 100%; height: 100%; outline: none; }
+#status { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 64px;
+	background: linear-gradient(115deg, #0b151e 0%, #13222e 55%, #1c3a4c 100%); z-index: 1; }
+#status h1 { margin: 0; font-size: 64px; font-weight: 800; letter-spacing: 4px; line-height: 1; }
+#status p { margin: 14px 0 0; color: #b6c8d4; font-size: 18px; max-width: 640px; line-height: 1.5; white-space: pre-line; }
+#bar { width: 420px; max-width: 80vw; height: 8px; margin-top: 34px; background: #09121a; border: 1px solid #344b5b; }
+#fill { width: 0; height: 100%; background: #9edb9b; }
+#status.bad #bar { display: none; }
+#status.bad p { color: #f4bf62; }
+@media (max-width: 640px) { #status { padding: 0 24px; } #status h1 { font-size: 40px; letter-spacing: 2px; } #status p { font-size: 16px; } }
+#status button { align-self: flex-start; margin-top: 28px; padding: 12px 22px; font: 600 17px "Segoe UI", system-ui, sans-serif; color: #0b151e;
+	background: #9edb9b; border: 0; cursor: pointer; }
+</style>
+<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+</head>
+<body>
+<canvas id="canvas" tabindex="0"></canvas>
+<div id="status">
+	<h1>IRON TIDES</h1>
+	<p id="text">Loading the game...</p>
+	<div id="bar"><div id="fill"></div></div>
+</div>
+<noscript>This game needs JavaScript.</noscript>
+<script>
+// What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
+(function () {
+	// 1. The engine has an audio worklet report all the time how far every playing sound is: 4 % of a battle's time for something the
+	//    game never asks. A silent stand-in takes its place. And on plain http:// (a friend's address has no
+	//    certificate) there are no audio worklets at all, where the engine would stop at its first use: tools/build_web.ps1 makes it mix
+	//    through a script node there.
+	const AC = window.AudioContext || window.webkitAudioContext;
+	if (AC) {
+		const Real = window.AudioWorkletNode;
+		window.AudioWorkletNode = function (ctx, name, options) {
+			if (Real && name !== 'godot-position-reporting-processor') return new Real(ctx, name, options);
+			const node = ctx.createGain();
+			const param = { setValueAtTime: () => param };
+			node.port = { onmessage: null, postMessage: () => {} };
+			node.parameters = { get: () => param };
+			return node;
+		};
+		if (!('audioWorklet' in AC.prototype)) {
+			Object.defineProperty(AC.prototype, 'audioWorklet', { get: () => ({ missing: true, addModule: () => Promise.resolve() }) });
+		}
+	}
+	// 1b. In a browser the engine plays each sound by itself, without the game's bus effects (client/audio/audio_buses.gd): no limiter on
+	//     Master, so a big enough battle would clip. A 300-unit battle peaked at 0.85 (tools/browser/sound.mjs); this compressor before the
+	//     speakers only touches what comes near the top.
+	if (AC) {
+		const plug = AudioNode.prototype.connect;
+		AudioNode.prototype.connect = function (dest, ...rest) {
+			if (!(dest instanceof AudioDestinationNode) || this.itLimiter) return plug.call(this, dest, ...rest);
+			const ctx = this.context;
+			if (!ctx.itLimiter) {
+				const c = ctx.createDynamicsCompressor();
+				c.threshold.value = -6; c.knee.value = 6; c.ratio.value = 20; c.attack.value = 0.002; c.release.value = 0.15;
+				c.itLimiter = true;
+				plug.call(c, dest);
+				ctx.itLimiter = c;
+			}
+			return plug.call(this, ctx.itLimiter, ...rest);
+		};
+	}
+	// 2. A tab in the background (or a window fully covered by others) gets no frames at all, and a player who looks something up would be dropped from the war. A worker's
+	//    clock keeps going there: it hands out ten frames a second until the tab is in front again.
+	const real = window.requestAnimationFrame.bind(window);
+	let waiting = new Map();
+	let next = 1;
+	let lastReal = 0;
+	function run(now) {
+		const list = waiting;
+		waiting = new Map();
+		for (const f of list.values()) f(now);
+	}
+	window.requestAnimationFrame = function (f) {
+		const id = next++;
+		waiting.set(id, f);
+		real((t) => { lastReal = performance.now(); const g = waiting.get(id); if (g) { waiting.delete(id); g(t); } });
+		return id;
+	};
+	window.cancelAnimationFrame = function (id) { waiting.delete(id); };
+	try {
+		const clock = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100)'], { type: 'text/javascript' })));
+		// (window.itBehindN counts the frames it gave: the game's frame rate means nothing while it rises, client/systems/auto_detail.gd)
+		clock.onmessage = () => { if (document.hidden || performance.now() - lastReal > 400) { window.itBehindN = (window.itBehindN || 0) + 1; run(performance.now()); } };
+	} catch (e) { console.warn('no background clock', e); }
+	// 3. Once a frame the engine asks the graphics card whether the scissor test is on and whether a framebuffer is complete. Each
+	//    such question waits until the card has worked through everything sent so far: 18 of 30 ms of every frame on a fast PC
+	//    (2026-12-13). The page knows both answers: it sees the test being switched, and a framebuffer found complete once stays so.
+	const GL = window.WebGL2RenderingContext && WebGL2RenderingContext.prototype;
+	if (GL) {
+		const SCISSOR_TEST = 0x0C11, FRAMEBUFFER = 0x8D40, DRAW_FRAMEBUFFER = 0x8CA9, COMPLETE = 0x8CD5;
+		const { enable, disable, getParameter, checkFramebufferStatus, bindFramebuffer } = GL;
+		GL.enable = function (cap) { if (cap === SCISSOR_TEST) this.itScissor = true; enable.call(this, cap); };
+		GL.disable = function (cap) { if (cap === SCISSOR_TEST) this.itScissor = false; disable.call(this, cap); };
+		GL.getParameter = function (name) { return name === SCISSOR_TEST ? !!this.itScissor : getParameter.call(this, name); };
+		GL.bindFramebuffer = function (target, fb) { if (target === FRAMEBUFFER || target === DRAW_FRAMEBUFFER) this.itDraw = fb; bindFramebuffer.call(this, target, fb); };
+		GL.checkFramebufferStatus = function (target) {
+			const fb = target === FRAMEBUFFER || target === DRAW_FRAMEBUFFER ? this.itDraw : null;
+			if (fb && fb.itComplete) return COMPLETE;
+			const status = checkFramebufferStatus.call(this, target);
+			if (fb && status === COMPLETE) fb.itComplete = true;
+			return status;
+		};
+	}
+	// 4. On a first visit every shader is compiled on this PC. The engine starts each material with two versions that have everything
+	//    switched on at once (light maps, spot and area lights), and compiles the ones it draws with afterwards. These starters took 3 to
+	//    4 seconds each, 100 of 144 seconds (2026-12-13), and are never drawn: every version that is has at least DISABLE_LIGHTMAP, since
+	//    nothing in the game is light-mapped. An empty program stands in for them. (window.itEmpty counts them; tools/browser/shaders.mjs
+	//    reports it if one is drawn with after all.) Particle programs lose their 32 colliders and attractors, which the game has not.
+	if (GL) {
+		const { shaderSource } = GL;
+		window.itPlainSource = shaderSource;
+		window.itEmpty = new Set();
+		GL.shaderSource = function (shader, text) {
+			const stand_in = /^#define BASE_PASS$/m.test(text) && !/^#define DISABLE_LIGHTMAP$/m.test(text);
+			if (stand_in) {
+				window.itEmpty.add(shader);
+				text = text.includes('gl_Position') ? '#version 300 es\nvoid main() { gl_Position = vec4(0.0); }\n'
+					: '#version 300 es\nprecision mediump float;\nlayout(location = 0) out vec4 c;\nvoid main() { c = vec4(0.0); }\n';
+			}
+			text = text.replace('#define MAX_ATTRACTORS 32', '#define MAX_ATTRACTORS 1').replace('#define MAX_COLLIDERS 32', '#define MAX_COLLIDERS 1');
+			if (!window.itLater || !window.itLater(shader, text, stand_in)) shaderSource.call(this, shader, text);
+		};
+	}
+	// 5. Has the graphics card finished what it was given so far? (ClientApp._card_caught_up, for the loading screen)
+	let fence = null;
+	window.itFence = () => {
+		const gl = document.getElementById('canvas').getContext('webgl2');
+		if (!gl) return;
+		if (fence) gl.deleteSync(fence);
+		fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+		gl.flush();
+	};
+	window.itCaughtUp = () => {
+		const gl = document.getElementById('canvas').getContext('webgl2');
+		return !gl || !fence || gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED;
+	};
+	// 8. Reading a mesh back (the game turns every imported model into its own vertex layout: 972 parts while joining a war) asks the
+	//    graphics card for each buffer, and the page waits for the card every time: 3,800 waits, about a second of the loading screen
+	//    (2026-12-16, MeshReads in the loading log). The game reads a model right after loading it, so the page keeps a copy of every new
+	//    mesh buffer for a few seconds and answers from it. Only buffers the card never writes itself (STATIC_DRAW); a copy goes when it
+	//    is read, changed, given new data, after 3 s, or past 48 MB in all. ?no-mesh-copies switches it off; ?mesh-copies-check asks the
+	//    card as well and counts differences (window.itCopyBad must stay 0; tools/browser/meshcopies.mjs).
+	if (GL && !/[?&]no-mesh-copies\b/.test(location.search)) {
+		const STATIC_DRAW = 0x88E4, TRANSFORM_FEEDBACK_BUFFER = 0x8C8E, KEEP_MS = 3000, CAP = 48 << 20;
+		const BINDING = { 0x8892: 0x8894, 0x8893: 0x8895, 0x8F36: 0x8F36, 0x8F37: 0x8F37, 0x8A11: 0x8A28, 0x8C8E: 0x8C8F, 0x88EB: 0x88ED, 0x88EC: 0x88EF };
+		const check = /[?&]mesh-copies-check\b/.test(location.search);
+		const copies = new Map();   // WebGLBuffer -> [bytes, made at]; oldest first
+		let held = 0;
+		window.itCopyServed = 0; window.itCopyAsked = 0; window.itCopyBad = 0; window.itCopyMost = 0;
+		const { bufferData, bufferSubData, getBufferSubData, deleteBuffer, copyBufferSubData, bindBufferBase, bindBufferRange } = GL;
+		const bound = (gl, target) => { const b = BINDING[target]; return b ? gl.getParameter(b) : null; };
+		const drop = (buf) => { const c = copies.get(buf); if (c) { held -= c[0].length; copies.delete(buf); } };
+		const trim = (now) => {
+			for (const [buf, c] of copies) {
+				if (held <= CAP && now - c[1] < KEEP_MS) break;
+				held -= c[0].length; copies.delete(buf);
+			}
+		};
+		GL.bufferData = function (target, data, usage, offset, length) {
+			if (copies.size === 0 && usage !== STATIC_DRAW) return bufferData.apply(this, arguments);
+			const buf = bound(this, target);
+			if (buf) drop(buf);
+			bufferData.apply(this, arguments);
+			if (!buf || usage !== STATIC_DRAW) return;
+			let c = null;
+			if (typeof data === 'number') c = new Uint8Array(data);
+			else if (data instanceof Uint8Array && arguments.length === 5) c = data.slice(offset, offset + length);
+			if (!c || c.length === 0) return;
+			const now = performance.now();
+			copies.set(buf, [c, now]); held += c.length; trim(now);
+			if (held > window.itCopyMost) window.itCopyMost = held;
+		};
+		GL.bufferSubData = function (target, at, data, offset, length) {
+			if (copies.size) {
+				const buf = bound(this, target), c = buf && copies.get(buf);
+				if (c) {
+					if (data instanceof Uint8Array && arguments.length === 5 && at + length <= c[0].length) c[0].set(data.subarray(offset, offset + length), at);
+					else drop(buf);
+				}
+			}
+			return bufferSubData.apply(this, arguments);
+		};
+		GL.getBufferSubData = function (target, from, dst, at, length) {
+			const buf = copies.size ? bound(this, target) : null, c = buf && copies.get(buf);
+			if (!c || arguments.length !== 5 || !(dst instanceof Uint8Array) || from + length > c[0].length) {
+				window.itCopyAsked++;
+				return getBufferSubData.apply(this, arguments);
+			}
+			const mine = c[0].subarray(from, from + length);
+			if (check) {
+				getBufferSubData.apply(this, arguments);
+				const real = dst.subarray(at, at + length);
+				for (let i = 0; i < length; i++) if (real[i] !== mine[i]) { window.itCopyBad++; console.warn(`[page] mesh copy differs at byte ${i} of ${length}`); break; }
+			}
+			dst.set(mine, at);
+			window.itCopyServed++;
+			if (from === 0 && length === c[0].length) drop(buf);
+		};
+		GL.deleteBuffer = function (buf) { if (buf) drop(buf); return deleteBuffer.call(this, buf); };
+		GL.copyBufferSubData = function (from, to) { if (copies.size) { const buf = bound(this, to); if (buf) drop(buf); } return copyBufferSubData.apply(this, arguments); };
+		GL.bindBufferBase = function (target, i, buf) { if (target === TRANSFORM_FEEDBACK_BUFFER && buf) drop(buf); return bindBufferBase.apply(this, arguments); };
+		GL.bindBufferRange = function (target, i, buf) { if (target === TRANSFORM_FEEDBACK_BUFFER && buf) drop(buf); return bindBufferRange.apply(this, arguments); };
+		setInterval(() => { if (copies.size) trim(performance.now()); }, 1000);
+	}
+	// 7. Most of the loading screen was the graphics card finishing some hundred programs, one after the other, with the game waiting for
+	//    each (16 of 30 s, 2026-12-14). programs.json has them all (recorded by tools/browser/programs.mjs). They are made here, many at a
+	//    time, on the game's own canvas while the game is still being downloaded. When the engine asks for one, it gets the finished one:
+	//    its own program object stays an empty handle (w.itReal is what it stands for). What is not in the list is made as ever.
+	//    The empty stand-ins of 4. are one program for all.
+	let preparing = false;
+	window.itPrepared = () => !preparing;
+	const ATTRIBUTES = { alpha: false, depth: true, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' };
+	if (GL && window.chrome && !window.itNoPrepare) {
+		const raw = {};
+		for (const f of ['createProgram', 'deleteProgram', 'linkProgram', 'useProgram', 'compileShader', 'attachShader', 'bindAttribLocation', 'transformFeedbackVaryings',
+			'getShaderParameter', 'getProgramParameter', 'getProgramInfoLog', 'getUniformLocation', 'getUniformBlockIndex', 'uniformBlockBinding', 'getAttribLocation',
+			'getActiveUniform', 'getActiveAttrib', 'getActiveUniformBlockName', 'getActiveUniformBlockParameter', 'getActiveUniforms', 'getUniformIndices', 'validateProgram']) raw[f] = GL[f];
+		const plain = window.itPlainSource;
+		const ids = new Map();          // shader text -> its number in the list
+		const ready = new Map();        // what a program is made of -> programs the page has made, or is making
+		const asked = new Map();        // ... -> how many the engine had to make itself because the page was not there yet
+		const keyOf = (shaders, names, out) => JSON.stringify([shaders.map((i) => i ?? -1).sort((x, y) => x - y), names || [], out || null]);
+		let empty = null;
+		window.itHandedOut = 0; window.itOwnMade = 0;
+		const build = (gl, texts, names, out) => {
+			const prog = raw.createProgram.call(gl);
+			for (const [type, text] of texts) {
+				const sh = gl.createShader(type);
+				plain.call(gl, sh, text);
+				raw.compileShader.call(gl, sh);
+				raw.attachShader.call(gl, prog, sh);
+				if (!names) window.itEmpty.add(sh);
+			}
+			for (const [loc, name] of names || []) raw.bindAttribLocation.call(gl, prog, loc, name);
+			if (out) raw.transformFeedbackVaryings.call(gl, prog, out[0], out[1]);
+			raw.linkProgram.call(gl, prog);
+			return prog;
+		};
+		// Called by 4. for every shader text. True: no need to hand it to the graphics card yet.
+		window.itLater = (shader, text, stand_in) => {
+			shader.itText = text;
+			shader.itStandIn = stand_in;
+			shader.itLate = stand_in || ids.has(text);
+			return shader.itLate;
+		};
+		GL.compileShader = function (s) { if (!s.itLate) raw.compileShader.call(this, s); };
+		GL.getShaderParameter = function (s, what) { return s.itLate && what === 0x8B81 ? true : raw.getShaderParameter.call(this, s, what); };
+		GL.attachShader = function (w, s) { (w.itParts || (w.itParts = [])).push(s); };
+		GL.bindAttribLocation = function (w, loc, name) { (w.itNames || (w.itNames = [])).push([loc, name]); };
+		GL.transformFeedbackVaryings = function (w, v, mode) { w.itOut = [[...v], mode]; };
+		GL.linkProgram = function (w) {
+			const parts = w.itParts || [];
+			if (parts.length === 2 && parts[0].itStandIn && parts[1].itStandIn) {
+				if (!empty || empty.itOf !== this) {
+					empty = build(this, parts.map((s) => [raw.getShaderParameter.call(this, s, 0x8B4F), s.itText]));
+					empty.itOf = this;
+				}
+				w.itReal = empty;
+				return;
+			}
+			const key = keyOf(parts.map((s) => ids.get(s.itText)), w.itNames, w.itOut);
+			const waiting = ready.get(key);
+			if (waiting && waiting.length) { w.itReal = waiting.shift(); window.itHandedOut++; return; }
+			asked.set(key, (asked.get(key) || 0) + 1);
+			window.itOwnMade++;
+			for (const s of parts) {
+				if (s.itLate) { s.itLate = false; plain.call(this, s, s.itText); raw.compileShader.call(this, s); }
+				raw.attachShader.call(this, w, s);
+			}
+			for (const [loc, name] of w.itNames || []) raw.bindAttribLocation.call(this, w, loc, name);
+			if (w.itOut) raw.transformFeedbackVaryings.call(this, w, w.itOut[0], w.itOut[1]);
+			raw.linkProgram.call(this, w);
+		};
+		GL.deleteProgram = function (w) { if (w && w.itReal && w.itReal !== empty) raw.deleteProgram.call(this, w.itReal); raw.deleteProgram.call(this, w); };
+		GL.useProgram = function (w) { raw.useProgram.call(this, w === null ? null : w.itReal || w); };
+		for (const f of ['getProgramInfoLog', 'validateProgram']) GL[f] = function (w) { return raw[f].call(this, w.itReal || w); };
+		for (const f of ['getProgramParameter', 'getUniformLocation', 'getUniformBlockIndex', 'getAttribLocation', 'getActiveUniform', 'getActiveAttrib', 'getActiveUniformBlockName', 'getUniformIndices'])
+			GL[f] = function (w, x) { return raw[f].call(this, w.itReal || w, x); };
+		for (const f of ['uniformBlockBinding', 'getActiveUniformBlockParameter', 'getActiveUniforms']) GL[f] = function (w, x, y) { return raw[f].call(this, w.itReal || w, x, y); };
+
+		const prepare = async () => {
+			const t0 = performance.now();
+			const res = await fetch('programs.json');
+			if (!res.ok) return;
+			const list = await res.json();
+			const gl = document.getElementById('canvas').getContext('webgl2', ATTRIBUTES);
+			const para = gl && gl.getExtension('KHR_parallel_shader_compile');
+			if (!para) return;
+			for (const x of gl.getSupportedExtensions()) gl.getExtension(x);      // (as the engine does: they are part of what a program is)
+			const texts = list.sources.map((lines) => lines.map((i) => list.lines[i]).join('\n'));
+			texts.forEach((t, i) => ids.set(t, i));
+			const open = [];
+			const at_once = +new URLSearchParams(location.search).get('prep-par') || 10;
+			for (const [vs, fs, names, out] of list.programs) {
+				const key = keyOf([vs, fs], names, out);
+				if (asked.get(key) > 0) { asked.set(key, asked.get(key) - 1); continue; }
+				while (open.length >= at_once) {
+					await new Promise((f) => { setTimeout(f, 10); });
+					if (gl.isContextLost()) return;
+					for (let i = open.length - 1; i >= 0; i--) if (raw.getProgramParameter.call(gl, open[i], para.COMPLETION_STATUS_KHR) !== false) open.splice(i, 1);
+				}
+				const prog = build(gl, [[gl.VERTEX_SHADER, texts[vs]], [gl.FRAGMENT_SHADER, texts[fs]]], names, out);
+				if (ready.has(key)) ready.get(key).push(prog); else ready.set(key, [prog]);
+				open.push(prog);
+				gl.flush();
+			}
+			console.log(`[page] ${list.programs.length} graphics programs under way after ${Math.round(performance.now() - t0)} ms, ${window.itHandedOut} in use already (${at_once} at once)`);
+		};
+		preparing = true;
+		prepare().catch((e) => console.warn('programs not prepared', e)).finally(() => { preparing = false; });
+	}
+	// 6. Ctrl+W, the back button and a closed tab ask first while a war is on (window.ironTidesPlaying, set by the game).
+	window.addEventListener('beforeunload', (e) => { if (window.ironTidesPlaying) { e.preventDefault(); e.returnValue = ''; } });
+	window.addEventListener('contextmenu', (e) => e.preventDefault());
+}());
+</script>
+<script src="index.js"></script>
+<script>
+(function () {
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":32382156,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const box = document.getElementById('status');
+	const text = document.getElementById('text');
+	const fill = document.getElementById('fill');
+	function fail(message) {
+		box.classList.add('bad');
+		text.textContent = message;
+	}
+	// Test switches (?bot=...&name=...) only work on the PC that serves the page.
+	if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+		GODOT_CONFIG.args = [...new URLSearchParams(location.search)].map(([k, v]) => (v === '' ? `--${k}` : `--${k}=${v}`));
+		if (GODOT_CONFIG.args.length) GODOT_CONFIG.args.unshift('--');
+	}
+	const missing = Engine.getMissingFeatures({ threads: false }).filter((m) => !m.startsWith('Secure Context'));
+	if (missing.length) {
+		fail('This browser cannot run the game: 3D graphics (WebGL 2) are missing or switched off.\nUse a current Chrome, Edge or Firefox on a PC, and switch on "hardware acceleration" in its settings.');
+		console.error(missing.join('\n'));
+		return;
+	}
+	// A phone or a tablet (the link opened from a chat): the game is played with a mouse and a keyboard, and it would download 39 MB
+	// first. It says so and asks; "anyway" is kept for this tab.
+	const touchOnly = navigator.maxTouchPoints > 0 && !window.matchMedia('(any-pointer: fine)').matches;
+	if (touchOnly && !sessionStorage.getItem('itTouchOk')) {
+		fail('IRON TIDES is played with a mouse and a keyboard.\nOpen this link on a PC, in Chrome or Edge.');
+		const go = document.createElement('button');
+		go.textContent = 'Load it here anyway';
+		go.onclick = () => { sessionStorage.setItem('itTouchOk', '1'); location.reload(); };
+		box.appendChild(go);
+		return;
+	}
+	const mb = (n) => (n / 1048576).toFixed(0);
+	// A friend's line can break in the middle of the 39 MB. The engine's loader does not tell anybody then, and the page stood at "16 of
+	// 68 MB" for ever. A network error, or no new byte for 25 seconds: the page starts over by itself, three times, then it says so.
+	let moved = Date.now(); let loaded = false; let over = false;
+	function broken(why) {
+		if (over || loaded) return;
+		over = true;
+		const tries = Number(sessionStorage.getItem('itTries') || 0) + 1;
+		sessionStorage.setItem('itTries', String(tries));
+		console.warn(`download broke off (try ${tries}): ${why}`);
+		if (tries > 3) {
+			sessionStorage.removeItem('itTries');
+			fail('The download keeps breaking off.\nCheck your connection, ask your friend whether the war is still open, then press F5.');
+			return;
+		}
+		fail('The download broke off. Trying again...');
+		setTimeout(() => location.reload(), 2500);
+	}
+	window.addEventListener('unhandledrejection', (e) => broken(e.reason));
+	setInterval(() => { if (Date.now() - moved > 25000) broken('nothing for 25 seconds'); }, 2000);
+	new Engine(GODOT_CONFIG).startGame({
+		onProgress: (done, total) => {
+			moved = Date.now();
+			if (total > 0) {
+				loaded = done >= total;
+				fill.style.width = `${Math.min(100, 100 * done / total)}%`;
+				text.textContent = done < total ? `Loading the game: ${mb(done)} of ${mb(total)} MB\nOnly the first time: your browser keeps it.` : 'Starting...';
+			}
+		},
+	}).then(() => { loaded = true; sessionStorage.removeItem('itTries'); box.remove(); }, (err) => {
+		if (!loaded) { broken(err); return; }
+		console.error(err);
+		fail(`The game could not start.\n${err && err.message ? err.message : err}`);
+	});
+}());
+</script>
+</body>
+</html>
+
