@@ -37,7 +37,7 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = 'fb3349001ef5fc9df82af67318f3999de572335b3628b97953a47619e3793e40';
+window.itBuild = 'f537a3c1c75558cd6fa301808b057bc0e01f8a03eb65c6ec097863498dde6df1';
 (function () {
 	// 1. The engine has an audio worklet report all the time how far every playing sound is: 4 % of a battle's time for something the
 	//    game never asks. A silent stand-in takes its place. And on plain http:// (a friend's address has no
@@ -349,7 +349,7 @@ window.itBuild = 'fb3349001ef5fc9df82af67318f3999de572335b3628b97953a47619e3793e
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":33927056,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":34387848,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
