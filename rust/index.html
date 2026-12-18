@@ -38,7 +38,7 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = 'c07326116402447208b7117fc510106de3b1eb6345c4c16747327637dafb7bef';
+window.itBuild = 'f1f3f791bf64c23ac7b5208f3bee2a3ef97dc064a4c62881731e98a1345c9c43';
 (function () {
 	// 1. The engine has an audio worklet report all the time how far every playing sound is: 4 % of a battle's time for something the
 	//    game never asks. A silent stand-in takes its place. And on plain http:// (a friend's address has no
@@ -100,6 +100,17 @@ window.itBuild = 'c07326116402447208b7117fc510106de3b1eb6345c4c16747327637dafb7b
 		// (window.itBehindN counts the frames it gave: the game's frame rate means nothing while it rises, client/systems/auto_detail.gd)
 		clock.onmessage = () => { if (document.hidden || performance.now() - lastReal > 400) { window.itBehindN = (window.itBehindN || 0) + 1; run(performance.now()); } };
 	} catch (e) { console.warn('no background clock', e); }
+	// 7. Relays for friends whose networks allow no direct connection: turn.json beside this page, {} = none. {"servers": [{"urls": [...], "username": "u",
+	//    "credential": "p"}]} or {"url": "https://..."} of a service that answers with such a list. Read by net/rtc_session.gd ice_config() at each join;
+	//    asked again every hour, since some services' passwords run out.
+	window.itIce = [];
+	(function relays() {
+		fetch('turn.json', { cache: 'no-cache' }).then((r) => r.ok ? r.json() : {})
+			.then((c) => c && c.url ? fetch(c.url).then((r) => r.json()) : (c && c.servers) || [])
+			.then((l) => { l = Array.isArray(l) ? l : l && Array.isArray(l.iceServers) ? l.iceServers : []; if (l.length) window.itIce = l; })
+			.catch(() => console.warn('no relay list'));
+		setTimeout(relays, 3600000);
+	})();
 	// 3. Once a frame the engine asks the graphics card whether the scissor test is on and whether a framebuffer is complete. Each
 	//    such question waits until the card has worked through everything sent so far: 18 of 30 ms of every frame on a fast PC
 	//    (2026-12-13). The page knows both answers: it sees the test being switched, and a framebuffer found complete once stays so.
@@ -350,7 +361,7 @@ window.itBuild = 'c07326116402447208b7117fc510106de3b1eb6345c4c16747327637dafb7b
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":35782812,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":35815532,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
