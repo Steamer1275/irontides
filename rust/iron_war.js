@@ -3,7 +3,11 @@
 //
 //   window.ironWar     what the game (game/src/net/rust_war.gd) talks to, through JavaScriptBridge
 //     .state           "idle" | "loading" | "ready" | "error"       .error  the reason       .mode  "worker" | "main"
-//     .start(json)     {args: [switches...], saveB64: "", thread: "auto"|"main"}: a new war, or the save's war. Loads the wasm and the data.
+//     .start(json)     {args: [switches...], saveB64: "", thread: "auto"|"main", engine: ""}: a new war, or the save's war. Loads the wasm and the data.
+//                      engine: the id (first 12 hex of the wasm's sha256) of the engine that made the save; "" = the newest. A page keeps the engines of
+//                      the builds before it (engines/<id>/iron_war.wasm + iron_data.json, listed in iron_engines.json): a saved war is the war's journal
+//                      played again, so a change of the rules would fail its digest. Not there: state "error", errorKind "engine_missing".
+//     .engine          the id of the engine that was loaded (the page writes it into the save file)
 //     .send(b64)       frames from the game: [kind u8][peer u32][length u32][bytes] ... 1 knock, 2 login, 3 packet, 4 left, 5 backlog (u32)
 //     .take()          the server's frames since the last call (a Uint8Array) or null: see iron_server/src/mem.rs (drain)
 //     .takeSave()      the newest save (a Uint8Array) or null              .saveNow()  asks for one now (arrives with takeSave)
@@ -211,7 +215,7 @@
   // ----------------------------------------------------------------------------------------------------- the page
   const base = SELF_URL.replace(/[^/]*$/, '');
   const W = {
-    available: true, state: 'idle', error: '', mode: '', bootMs: 0,
+    available: true, state: 'idle', error: '', errorKind: '', engine: '', newest: '', mode: '', bootMs: 0,
     _q: [], _qBytes: 0, _save: null, _worker: null, _runner: null, _stats: null, _final: null, _stopped: false, _poll: 0,
     _win: { n: 0, sum: 0, max: 0, p95: 0, p99: 0 },
     _merge(w) {
@@ -242,8 +246,22 @@
     },
     start(json) {
       const o = JSON.parse(json);
-      this.state = 'loading'; this.error = ''; this._q = []; this._qBytes = 0; this._save = null; this._final = null; this._stopped = false;
-      const urls = { wasmUrl: new URL('iron_war.wasm', base).href, dataUrl: new URL('iron_data.json', base).href };
+      this.state = 'loading'; this.error = ''; this.errorKind = ''; this._q = []; this._qBytes = 0; this._save = null; this._final = null; this._stopped = false;
+      // which engine: the list of this build (iron_engines.json; a build without one has the one engine at the top)
+      fetch(new URL('iron_engines.json', base)).then((r) => (r.ok ? r.json() : { newest: '', engines: [] })).catch(() => ({ newest: '', engines: [] })).then((info) => {
+        const newest = info.newest || '';
+        const id = o.engine || newest;
+        this.newest = newest; this.engine = id;
+        const top = !newest || id === newest;
+        if (!top && !(info.engines || []).includes(id)) {
+          this.state = 'error'; this.errorKind = 'engine_missing'; this.error = `this page has no engine ${id} (it has ${(info.engines || []).join(', ') || newest})`;
+          return;
+        }
+        const dir = top ? '' : `engines/${id}/`;
+        this._launch(o, { wasmUrl: new URL(`${dir}iron_war.wasm`, base).href, dataUrl: new URL(`${dir}iron_data.json`, base).href });
+      });
+    },
+    _launch(o, urls) {
       const viaMain = () => {
         this.mode = 'main';
         loadParts(urls.wasmUrl, urls.dataUrl).then(async (parts) => {
