@@ -7,6 +7,8 @@
 //                      engine: the id (first 12 hex of the wasm's sha256) of the engine that made the save; "" = the newest. A page keeps the engines of
 //                      the builds before it (engines/<id>/iron_war.wasm + iron_data.json, listed in iron_engines.json): a saved war is the war's journal
 //                      played again, so a change of the rules would fail its digest. Not there: state "error", errorKind "engine_missing".
+//                      key: a name for the war's slot (the save file's name): the war's memory is then kept beside the save, see "the war's memory" below.
+//     .progress        0-100 while a long war is played again (CONTINUE), else -1       .how  "new" | "replay" | "memory" (how the war came)
 //     .engine          the id of the engine that was loaded (the page writes it into the save file)
 //                      iron_engines.json may also say "replaced_by": {old id: new id}: a save of the old engine starts the NEW one (a rules-neutral build that fixed what the old
 //                      one sent), and "keep_own_on_fail": [old ids]: if the new one cannot bring the war back (it says "did not come back the same"), the old one is tried; the
@@ -29,13 +31,13 @@
 
   // ----------------------------------------------------------------------------------------------------- the wasm
   class Core {
-    constructor() { this.x = null; this.logs = []; this.panic = ''; }
+    constructor(onProgress) { this.x = null; this.logs = []; this.panic = ''; this.onProgress = onProgress || null; }
     async load(wasmBytes) {
       const self = this;
       const mem = () => new Uint8Array(self.x.exports.memory.buffer);
       const env = {
         iw_panic(ptr, len) { self.panic = dec.decode(mem().subarray(ptr, ptr + len)); },
-        iw_log(ptr, len) { const t = dec.decode(mem().subarray(ptr, ptr + len)); self.logs.push(t); if (self.logs.length > 200) self.logs.shift(); },
+        iw_log(ptr, len) { const t = dec.decode(mem().subarray(ptr, ptr + len)); if (t.startsWith('@progress ')) { if (self.onProgress) self.onProgress(parseInt(t.slice(10), 10) || 0); return; } self.logs.push(t); if (self.logs.length > 200) self.logs.shift(); },
       };
       const r = await WebAssembly.instantiate(wasmBytes, { env });
       this.x = r.instance;
@@ -64,10 +66,17 @@
       this.e.iw_data(a, nb.length, b, tb.length);
       this.e.iw_free(a, nb.length); this.e.iw_free(b, tb.length);
     }
-    newWar(args, save, nowMs, wallMs) {
+    // The module's whole memory put back as it was (`bytes`: a copy of it, made between two calls).
+    restore(bytes) {
+      const need = Math.ceil(bytes.length / 65536) - this.e.memory.buffer.byteLength / 65536;
+      if (need < 0) throw new Error('the stored memory is smaller than the module\'s');
+      if (need > 0) this.e.memory.grow(need);
+      this.mem().set(bytes);
+    }
+    newWar(args, save, nowMs, wallMs, resume) {
       const ab = enc.encode(args.join('\n'));
       const a = this.put(ab), s = this.put(save);
-      const r = this.e.iw_new(a, ab.length, s, save.length, nowMs, wallMs);
+      const r = (resume ? this.e.iw_resume : this.e.iw_new)(a, ab.length, s, save.length, nowMs, wallMs);
       this.e.iw_free(a, ab.length); this.e.iw_free(s, save.length);
       return r === 0 ? '' : (dec.decode(this.blob()) || 'the war could not be made');
     }
@@ -150,7 +159,7 @@
       const mem = this.core.e.memory.buffer.byteLength;
       const n = a.length, sum = a.reduce((x, y) => x + y, 0);
       return { win: { n, sum, max: n ? a[n - 1] : 0, p95: q(0.95), p99: q(0.99) }, steps: this.s.steps, calls: this.s.calls, stepMsAvg: this.s.steps ? this.s.stepMsTotal / this.s.steps : 0, stepMsMax: this.s.stepMsMax,
-        stepMsP50: q(0.5), stepMsP95: q(0.95), stepMsP99: q(0.99), outBytes: this.s.outBytes, saves: this.s.saves,
+        how: this.s.how, why: this.s.why, kept: this.s.kept, stepMsP50: q(0.5), stepMsP95: q(0.95), stepMsP99: q(0.99), outBytes: this.s.outBytes, saves: this.s.saves,
         busyPct: this.t0 ? (100 * this.s.busyMs / (this.now() - this.t0)) : 0, wasmMB: mem / 1048576, status, dead: this.s.dead, logs: this.core.logs.slice(-10) };
     }
   }
@@ -160,6 +169,44 @@
       fetch(dataUrl).then((r) => { if (!r.ok) throw new Error(`${dataUrl}: ${r.status}`); return r.json(); })]);
     return { wasm: w, data: d };
   }
+
+  // ----------------------------------------------------------------------------------------------------- the war's memory
+  // A save is the war's orders, and CONTINUE plays the whole war again: exact, but a war of two hours and a half takes half a minute and more. So the
+  // worker also keeps a copy of the module's memory (the war itself, as it stands between two steps) in the browser's own store (IndexedDB), packed:
+  // with an autosave every few minutes, and when the war is left. CONTINUE puts it back and plays only what came after it (iw_resume), and the end is
+  // checked like every save's (the digest). Anything wrong with it (another module, another war, no room, an old browser): the whole war is played again,
+  // as before. The two newest copies are kept: the page can be closed between a copy and the save it belongs to.
+  const Mem = {
+    EVERY_MS: 240000,
+    able() { return typeof indexedDB !== 'undefined' && typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined' && typeof crypto !== 'undefined' && !!crypto.subtle; },
+    async id(wasmBytes) { const h = new Uint8Array(await crypto.subtle.digest('SHA-256', wasmBytes)); return Array.from(h.subarray(0, 12), (b) => b.toString(16).padStart(2, '0')).join(''); },
+    _db() {
+      return new Promise((ok, no) => {
+        const r = indexedDB.open('iron_tides_war_memory', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('mem');
+        r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); r.onblocked = () => no(new Error('blocked'));
+      });
+    },
+    async _do(mode, f) {
+      const db = await this._db();
+      try {
+        return await new Promise((ok, no) => {
+          const t = db.transaction('mem', mode); let out;
+          const r = f(t.objectStore('mem')); if (r) r.onsuccess = () => { out = r.result; };
+          t.oncomplete = () => ok(out); t.onerror = () => no(t.error); t.onabort = () => no(t.error || new Error('aborted'));
+        });
+      } finally { db.close(); }
+    },
+    async pack(u8) { return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()); },
+    async unpack(u8) { return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()); },
+    async list(key) {   // the newest first
+      const all = [];
+      for (const n of ['a', 'b']) { const m = await this._do('readonly', (s) => s.get(`${key}#${n}`)); if (m && m.gz) all.push({ ...m, n }); }
+      return all.sort((x, y) => y.at - x.at);
+    },
+    async drop(key) { await this._do('readwrite', (s) => { s.delete(`${key}#a`); s.delete(`${key}#b`); }); },
+    async put(key, n, m) { await this._do('readwrite', (s) => s.put(m, `${key}#${n}`)); },
+  };
 
   async function boot(core, opts, parts) {
     await core.load(parts.wasm);
@@ -178,20 +225,71 @@
   // ----------------------------------------------------------------------------------------------------- the worker
   if (IS_WORKER) {
     let runner = null, timer = 0, reportAt = 0;
+    let key = '', wasmId = '', side = 'a', keeping = null, keptAt = 0;
+    // A copy of the war's memory goes into the browser's store (nothing waits for it; one at a time).
+    const keep = () => {
+      if (!key || !wasmId || keeping || !runner || runner.s.dead) return keeping;
+      keptAt = performance.now();
+      const t = keptAt;
+      const raw = new Uint8Array(runner.core.e.memory.buffer.slice(0));
+      const copyMs = performance.now() - t;
+      keeping = (async () => {
+        try {
+          const gz = await Mem.pack(raw);
+          await Mem.put(key, side, { wasm: wasmId, at: Date.now(), size: raw.length, gz });
+          side = side === 'a' ? 'b' : 'a';
+          runner.s.kept = { n: ((runner.s.kept || {}).n || 0) + 1, mb: raw.length / 1048576, gzMB: gz.length / 1048576, copyMs, ms: performance.now() - t };
+        } catch (e) { key = ''; runner.s.kept = { error: String(e && e.message || e) }; }   // (no room, a private window: not tried again)
+        keeping = null;
+      })();
+      return keeping;
+    };
+    // The war out of a stored memory: a core that runs it, or null (the whole war is played again).
+    const fromMemory = async (m, parts, onP) => {
+      for (const s of await Mem.list(key).catch(() => [])) {
+        if (s.wasm !== wasmId) continue;
+        try {
+          const core = new Core(onP);
+          await core.load(parts.wasm);
+          if (!core.e.iw_resume) return null;
+          core.restore(await Mem.unpack(s.gz));
+          core.logs.length = 0;
+          const err = core.newWar(m.opts.args, fromB64(m.opts.saveB64), performance.now(), Date.now(), true);
+          const no = core.logs.find((l) => l.startsWith('the war kept in memory'));
+          if (!err) { side = s.n === 'a' ? 'b' : 'a'; return { core, how: no ? 'replay' : 'memory', no: no || '' }; }
+        } catch (e) { /* the next one, or the whole war */ }
+      }
+      return null;
+    };
     const send = (t, u8) => { const ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength); self.postMessage({ t, buf: ab }, [ab]); };
     self.onmessage = async (ev) => {
       const m = ev.data;
       if (m.t === 'start') {
         try {
-          const core = new Core();
+          let lastP = -1;
+          const onP = (p) => { if (p !== lastP) { lastP = p; self.postMessage({ t: 'progress', p }); } };
           const parts = await loadParts(m.wasmUrl, m.dataUrl);
           const t0 = performance.now();
-          const err = await boot(core, m.opts, parts);
-          if (err) { self.postMessage({ t: 'error', error: err }); return; }
-          runner = new Runner(core, send);
+          let core = null, how = m.opts.saveB64 ? 'replay' : 'new', no = '';
+          if (m.opts.key && Mem.able()) {
+            key = m.opts.key;
+            wasmId = await Mem.id(parts.wasm);
+            if (!m.opts.saveB64) await Mem.drop(key).catch(() => { key = ''; });
+            else { const got = await fromMemory(m, parts, onP); if (got) { core = got.core; how = got.how; no = got.no; } }
+          }
+          if (!core) {
+            core = new Core(onP);
+            const err = await boot(core, m.opts, parts);
+            if (err) { self.postMessage({ t: 'error', error: err }); return; }
+          }
+          runner = new Runner(core, (t, u8) => { send(t, u8); if (t === 'save' && performance.now() - keptAt > (m.opts.keepMs || Mem.EVERY_MS)) keep(); });
+          keptAt = performance.now();
+          runner.s.how = how; runner.s.why = no;
+          if (!core.e.iw_resume) key = '';   // (an engine from before this: its wars are only played again)
+          else if (how === 'replay') keep();   // (a long war just played again: the next CONTINUE need not)
           runner.t0 = performance.now();
           core.e.iw_max_steps(12);   // (a worker whose timers a browser slows down in a background tab catches up on 0.4 s a call)
-          self.postMessage({ t: 'ready', bootMs: performance.now() - t0 });
+          self.postMessage({ t: 'ready', bootMs: performance.now() - t0, how });
           timer = setInterval(() => {
             runner.step();
             const n = runner.now();
@@ -210,6 +308,11 @@
           try { const n = runner.core.e.iw_save_now(); send('final', n > 0 ? runner.core.blob() : new Uint8Array(0)); } catch (e) { send('final', new Uint8Array(0)); }
         } else send('final', new Uint8Array(0));
         self.postMessage({ t: 'stopped' });
+        // the war as it was left: the next CONTINUE starts from here (the page lets this worker go by itself, see reset())
+        if (keeping) await keeping;
+        const k = keep();
+        if (k) await k;
+        self.close();
       }
     };
     return;
@@ -218,7 +321,7 @@
   // ----------------------------------------------------------------------------------------------------- the page
   const base = SELF_URL.replace(/[^/]*$/, '');
   const W = {
-    available: true, state: 'idle', error: '', errorKind: '', engine: '', newest: '', mode: '', bootMs: 0,
+    available: true, state: 'idle', error: '', errorKind: '', engine: '', newest: '', mode: '', bootMs: 0, progress: -1, how: '',
     _q: [], _qBytes: 0, _save: null, _worker: null, _runner: null, _stats: null, _final: null, _stopped: false, _poll: 0,
     _win: { n: 0, sum: 0, max: 0, p95: 0, p99: 0 },
     _merge(w) {
@@ -249,7 +352,7 @@
     },
     start(json) {
       const o = JSON.parse(json);
-      this.state = 'loading'; this.error = ''; this.errorKind = ''; this._q = []; this._qBytes = 0; this._save = null; this._final = null; this._stopped = false;
+      this.state = 'loading'; this.error = ''; this.errorKind = ''; this.progress = -1; this.how = ''; this._q = []; this._qBytes = 0; this._save = null; this._final = null; this._stopped = false;
       // which engine: the list of this build (iron_engines.json; a build without one has the one engine at the top)
       fetch(new URL('iron_engines.json', base)).then((r) => (r.ok ? r.json() : { newest: '', engines: [] })).catch(() => ({ newest: '', engines: [] })).then((info) => {
         const newest = info.newest || '';
@@ -300,7 +403,9 @@
       w.onerror = (e) => { if (!up) { try { w.terminate(); } catch (x) { /* gone */ } this._worker = null; viaMain(); } else { this.state = 'error'; this.error = 'the war\'s worker failed: ' + (e.message || e); } };
       w.onmessage = (ev) => {
         const m = ev.data;
-        if (m.t === 'ready') { up = true; this.state = 'ready'; this.bootMs = m.bootMs; }
+        if (this._worker !== w) return;   // (an old war's worker, finishing)
+        if (m.t === 'ready') { up = true; this.state = 'ready'; this.bootMs = m.bootMs; this.how = m.how || ''; this.progress = -1; }
+        else if (m.t === 'progress') { this.progress = m.p; }
         else if (m.t === 'error') { up = true; try { w.terminate(); } catch (e) { /* gone */ } if (onfail && onfail(m.error)) return; this.state = 'error'; this.error = m.error; }
         else if (m.t === 'out') this._post('out', new Uint8Array(m.buf));
         else if (m.t === 'save') this._post('save', new Uint8Array(m.buf));
@@ -350,7 +455,8 @@
       } else { this._final = new Uint8Array(0); this._stopped = true; }
     },
     reset() {
-      if (this._worker) { try { this._worker.terminate(); } catch (e) { /* gone */ } }
+      // (a war that was stopped properly: its worker still stores the war's memory for the next CONTINUE, then closes itself)
+      if (this._worker && !this._stopped) { try { this._worker.terminate(); } catch (e) { /* gone */ } }
       this._worker = null; this._runner = null; this.state = 'idle'; this._q = []; this._qBytes = 0; this._save = null; this._win = { n: 0, sum: 0, max: 0, p95: 0, p99: 0 };
     },
   };
