@@ -8,6 +8,9 @@
 //                      the builds before it (engines/<id>/iron_war.wasm + iron_data.json, listed in iron_engines.json): a saved war is the war's journal
 //                      played again, so a change of the rules would fail its digest. Not there: state "error", errorKind "engine_missing".
 //     .engine          the id of the engine that was loaded (the page writes it into the save file)
+//                      iron_engines.json may also say "replaced_by": {old id: new id}: a save of the old engine starts the NEW one (a rules-neutral build that fixed what the old
+//                      one sent), and "keep_own_on_fail": [old ids]: if the new one cannot bring the war back (it says "did not come back the same"), the old one is tried; the
+//                      save is not touched by a failed try.
 //     .send(b64)       frames from the game: [kind u8][peer u32][length u32][bytes] ... 1 knock, 2 login, 3 packet, 4 left, 5 backlog (u32)
 //     .take()          the server's frames since the last call (a Uint8Array) or null: see iron_server/src/mem.rs (drain)
 //     .takeSave()      the newest save (a Uint8Array) or null              .saveNow()  asks for one now (arrives with takeSave)
@@ -250,25 +253,38 @@
       // which engine: the list of this build (iron_engines.json; a build without one has the one engine at the top)
       fetch(new URL('iron_engines.json', base)).then((r) => (r.ok ? r.json() : { newest: '', engines: [] })).catch(() => ({ newest: '', engines: [] })).then((info) => {
         const newest = info.newest || '';
-        const id = o.engine || newest;
-        this.newest = newest; this.engine = id;
-        const top = !newest || id === newest;
-        if (!top && !(info.engines || []).includes(id)) {
-          this.state = 'error'; this.errorKind = 'engine_missing'; this.error = `this page has no engine ${id} (it has ${(info.engines || []).join(', ') || newest})`;
+        const asked = o.engine || newest;
+        this.newest = newest;
+        // the engines to try, in order: a replaced engine's save goes to the new one first (and back to its own engine when the war does not come back the same)
+        const repl = (info.replaced_by || {})[asked];
+        const chain = repl && repl !== asked ? [repl].concat((info.keep_own_on_fail || []).includes(asked) ? [asked] : []) : [asked];
+        const have = (id) => !newest || id === newest || (info.engines || []).includes(id);
+        const urlsOf = (id) => { const dir = !newest || id === newest ? '' : `engines/${id}/`; return { wasmUrl: new URL(`${dir}iron_war.wasm`, base).href, dataUrl: new URL(`${dir}iron_data.json`, base).href }; };
+        const missing = chain.filter((id) => !have(id));
+        if (missing.length === chain.length) {
+          this.engine = asked;
+          this.state = 'error'; this.errorKind = 'engine_missing'; this.error = `this page has no engine ${asked} (it has ${(info.engines || []).join(', ') || newest})`;
           return;
         }
-        const dir = top ? '' : `engines/${id}/`;
-        this._launch(o, { wasmUrl: new URL(`${dir}iron_war.wasm`, base).href, dataUrl: new URL(`${dir}iron_data.json`, base).href });
+        const tries = chain.filter(have);
+        const go = (i) => {
+          this.engine = tries[i];
+          this._launch(o, urlsOf(tries[i]), (err) => {   // (a try that failed: the next engine, when the war "did not come back the same")
+            if (i + 1 < tries.length && /come back the same/.test(err)) { console.log(`ironWar: engine ${tries[i]} could not bring the war back (${err.slice(0, 120)}): trying ${tries[i + 1]}`); this.reset(); this.state = 'loading'; go(i + 1); return true; }
+            return false;
+          });
+        };
+        go(0);
       });
     },
-    _launch(o, urls) {
+    _launch(o, urls, onfail) {
       const viaMain = () => {
         this.mode = 'main';
         loadParts(urls.wasmUrl, urls.dataUrl).then(async (parts) => {
           const core = new Core();
           const t0 = performance.now();
           const err = await boot(core, o, parts);
-          if (err) { this.state = 'error'; this.error = err; return; }
+          if (err) { if (onfail && onfail(err)) return; this.state = 'error'; this.error = err; return; }
           this._runner = new Runner(core, (k, u) => this._post(k, u));
           this._runner.t0 = performance.now();
           core.e.iw_max_steps(3);
@@ -285,7 +301,7 @@
       w.onmessage = (ev) => {
         const m = ev.data;
         if (m.t === 'ready') { up = true; this.state = 'ready'; this.bootMs = m.bootMs; }
-        else if (m.t === 'error') { up = true; this.state = 'error'; this.error = m.error; }
+        else if (m.t === 'error') { up = true; try { w.terminate(); } catch (e) { /* gone */ } if (onfail && onfail(m.error)) return; this.state = 'error'; this.error = m.error; }
         else if (m.t === 'out') this._post('out', new Uint8Array(m.buf));
         else if (m.t === 'save') this._post('save', new Uint8Array(m.buf));
         else if (m.t === 'savenow') this._post('savenow', new Uint8Array(m.buf));
