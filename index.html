@@ -38,7 +38,10 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = 'ae533f92b3c18b44d37c7d081ba97e5fb202656b9285c807a7739f37180a2224';
+window.itBuild = 'af7a08c18755756cd4c130fb7db62a3ccd2dc657efbf95b4ba3e804c698fa61b';
+// 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
+//    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
+window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
 (function () {
 	// 1. The engine has an audio worklet report all the time how far every playing sound is: 4 % of a battle's time for something the
 	//    game never asks. A silent stand-in takes its place. And on plain http:// (a friend's address has no
@@ -361,7 +364,7 @@ window.itBuild = 'ae533f92b3c18b44d37c7d081ba97e5fb202656b9285c807a7739f37180a22
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":35831152,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":11638044,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
@@ -411,16 +414,58 @@ window.itBuild = 'ae533f92b3c18b44d37c7d081ba97e5fb202656b9285c807a7739f37180a22
 	}
 	window.addEventListener('unhandledrejection', (e) => broken(e.reason));
 	setInterval(() => { if (Date.now() - moved > 25000) broken('nothing for 25 seconds'); }, 2000);
-	new Engine(GODOT_CONFIG).startGame({
+	// 9. The second file, the sounds (two thirds of everything): fetched while the title screen is up or the war loads already. The game looks at
+	//    itSoundFile.state: "waiting" | "loading" | "ready" (the file is at /sounds.pck) | "failed". A broken line is tried again, ever later.
+	const engine = new Engine(GODOT_CONFIG);
+	let gameHere; const gameStarted = new Promise((done) => { gameHere = done; });
+	async function startSounds() {
+		const f = window.itSoundFile; const all = window.itSoundsBytes;
+		for (const pause of [3, 10, 30, 60, 120, 0]) {
+			const stop = new AbortController(); let last = Date.now();
+			const watch = setInterval(() => { if (Date.now() - last > 25000) stop.abort(); }, 2000);
+			try {
+				f.got = 0; f.since = performance.now(); f.state = 'loading'; f.tries += 1;
+				const answer = await fetch(window.itSounds, { signal: stop.signal, priority: 'low', cache: f.tries > 1 ? 'reload' : 'default' });
+				if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
+				const bytes = new Uint8Array(all); const reader = answer.body.getReader();
+				for (;;) {
+					const { done, value } = await reader.read();
+					if (done) break;
+					if (f.got + value.length > all) throw new Error('the file is too long');
+					bytes.set(value, f.got); f.got += value.length; last = Date.now();
+				}
+				if (f.got !== all) throw new Error(`${f.got} of ${all} bytes`);
+				clearInterval(watch);
+				f.ms = Math.round(performance.now() - f.since);
+				await gameStarted;
+				engine.copyToFS('/sounds.pck', bytes.buffer);
+				f.state = 'ready';
+				console.log(`sounds downloaded: ${mb(all)} MB in ${(f.ms / 1000).toFixed(1)} s`);
+				return;
+			} catch (e) {
+				clearInterval(watch);
+				f.state = 'waiting'; f.error = String((e && e.message) || e);
+				console.warn(`the sounds did not arrive (try ${f.tries}): ${f.error}`);
+				if (pause) await new Promise((next) => setTimeout(next, pause * 1000));
+			}
+		}
+		f.state = 'failed';
+	}
+	if (window.itSounds) {
+		window.itSoundFile = { state: 'waiting', got: 0, since: 0, ms: 0, tries: 0, error: '',
+			secondsLeft() { const t = (performance.now() - this.since) / 1000; return this.got > 0 && t > 0.2 ? (window.itSoundsBytes - this.got) * t / this.got : 1e6; } };
+	}
+	engine.startGame({
 		onProgress: (done, total) => {
 			moved = Date.now();
 			if (total > 0) {
+				if (done >= total && !loaded && window.itSoundFile) startSounds();
 				loaded = done >= total;
 				fill.style.width = `${Math.min(100, 100 * done / total)}%`;
 				text.textContent = done < total ? `Loading the game: ${mb(done)} of ${mb(total)} MB\nOnly the first time: your browser keeps it.` : 'Starting...';
 			}
 		},
-	}).then(() => { loaded = true; sessionStorage.removeItem('itTries'); box.remove(); }, (err) => {
+	}).then(() => { loaded = true; sessionStorage.removeItem('itTries'); box.remove(); gameHere(); }, (err) => {
 		if (!loaded) { broken(err); return; }
 		console.error(err);
 		fail(`The game could not start.\n${err && err.message ? err.message : err}`);
