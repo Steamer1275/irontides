@@ -38,7 +38,7 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = 'ca329f151aaa7b0bc6387d397e1322e843f0a94e59a1e8edf1e1f189d559e05a';
+window.itBuild = 'c450fc3b56f1197353a88445170292fad992ca60706b275c16e5bca1419683fa';
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
 window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
@@ -266,12 +266,45 @@ window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
 	// 12. The captured mouse (a soldier's or driver's seat) comes straight from the hand, as the PC version reads it. The browser's own way goes through Windows' pointer
 	//     acceleration, under which a calm movement turns the view less far than on the PC. A browser that cannot do it gets the ordinary lock.
 	const lock = window.Element && Element.prototype.requestPointerLock;
+	let direct = false;
 	if (lock) {
 		Element.prototype.requestPointerLock = function () {
+			direct = false;
 			const got = lock.call(this, { unadjustedMovement: true });
-			return got && got.catch ? got.catch((e) => { if (e && e.name === 'NotSupportedError') return lock.call(this); console.log(`[page] no mouse lock: ${e && e.name}`); return undefined; }) : got;
+			if (!got || !got.then) return got;
+			return got.then((v) => { direct = true; return v; }, (e) => { if (e && e.name === 'NotSupportedError') return lock.call(this); console.log(`[page] no mouse lock: ${e && e.name}`); return undefined; });
 		};
 	}
+	// 13. No jump of the view that the hand did not make ("your view jumps, it swaps the way you are looking", the owner, 2026-12-22). With the ordinary lock Chrome moves the
+	//     hidden pointer back to the middle of the window whenever it nears an edge, and now and then reports that move as the hand's: a third to half of the window in one
+	//     step, against the turn. Such a step is left out and the turn goes on as in the step before; if the next one goes the same way just as far, it was the hand after all
+	//     and nothing is lost. The first step after the mouse was taken, let go or came back into the window counts from where it was before: a big one is left out as well.
+	let anew = true, step = { t: -1e9, x: 0, y: 0, big: false }, held = null;
+	const again = () => { anew = true; held = null; };
+	document.addEventListener('pointerlockchange', again);
+	document.documentElement.addEventListener('pointerleave', again);
+	window.addEventListener('blur', again);
+	window.addEventListener('pointermove', (e) => {
+		if (e.pointerType && e.pointerType !== 'mouse') return;
+		const x = e.movementX, y = e.movementY, t = e.timeStamp, since = t - step.t;
+		let nx = x, ny = y, big = false;
+		if (anew) {
+			anew = false;
+			if (Math.abs(x) > 60 || Math.abs(y) > 60) nx = ny = 0;
+		} else if (document.pointerLockElement && !direct) {
+			big = (Math.abs(x) > 0.25 * window.innerWidth || Math.abs(y) > 0.25 * window.innerHeight)
+				&& Math.hypot(x, y) > 12 * Math.min(Math.max(since, 4), 50);   // (12 pixels a millisecond: no hand)
+			if (!big || (step.big && x * step.x + y * step.y > 0)) held = null;
+			else if (held && x * held.x + y * held.y > 0) {
+				nx = x + held.x - held.gx; ny = y + held.y - held.gy; held = null;
+			} else {
+				nx = since < 100 ? step.x : 0; ny = since < 100 ? step.y : 0; big = false;
+				held = { x, y, gx: nx, gy: ny };
+			}
+		}
+		step = { t, x: nx, y: ny, big };
+		if (nx !== x || ny !== y) { Object.defineProperty(e, 'movementX', { value: nx }); Object.defineProperty(e, 'movementY', { value: ny }); }
+	}, true);
 	// 3. Once a frame the engine asks the graphics card whether the scissor test is on and whether a framebuffer is complete. Each
 	//    such question waits until the card has worked through everything sent so far: 18 of 30 ms of every frame on a fast PC
 	//    (2026-12-13). The page knows both answers: it sees the test being switched, and a framebuffer found complete once stays so.
@@ -556,7 +589,7 @@ window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":12349464,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":12370740,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
