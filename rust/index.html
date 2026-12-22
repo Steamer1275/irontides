@@ -38,7 +38,7 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = 'aa61803fee72a3dbf034308c702e6de3750e76fe18d701118d334e55749374ac';
+window.itBuild = '9a2029b4f590f8f6aa78386055f362cd2fc2c4301863271b08385dd0b97a1a77';
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
 window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
@@ -239,8 +239,15 @@ window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
 	//    time, on the game's own canvas while the game is still being downloaded. When the engine asks for one, it gets the finished one:
 	//    its own program object stays an empty handle (w.itReal is what it stands for). What is not in the list is made as ever.
 	//    The empty stand-ins of 4. are one program for all.
+	//    A war needs about two thirds of them to begin (list.later says where the others start: other weather, night, other islands, first
+	//    person; tools/programs_order.py). The game waits for those only. The others are made while the player is in the menus, stand back
+	//    while the loading screen is up (itLoading, client_app.gd) and go on, two at a time, while the war is played.
+	//    A friend's page (?room=) begins with them after its first loading screen: they held up its connection. (?prep-all: wait for all)
 	let preparing = false;
+	let stand_back = /[?&]room=/.test(location.search);
+	let was_up = false;
 	window.itPrepared = () => !preparing;
+	window.itLoading = (up) => { was_up = was_up || up; if (was_up) stand_back = up; };
 	const ATTRIBUTES = { alpha: false, depth: true, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' };
 	if (GL && window.chrome && !window.itNoPrepare) {
 		const raw = {};
@@ -323,17 +330,27 @@ window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
 			texts.forEach((t, i) => ids.set(t, i));
 			const open = [];
 			const at_once = +new URLSearchParams(location.search).get('prep-par') || 10;
+			const later = /[?&]prep-all\b/.test(location.search) ? list.programs.length : list.later || list.programs.length;
 			// The engine asks every program it is handed for its uniforms and blocks (getUniformBlockIndex, getUniformLocation). The first
 			// question about a program waits for the graphics card's answer, which waits for everything sent before it: 1.5 s of a later
 			// visit's join went into these waits (2026-12-16 night, tools/browser/joinprof.mjs). The browser keeps the answers, so the page
-			// asks once for each program as soon as it is ready, while the title screen is up. (?no-prog-info: not)
+			// asks once for each program as soon as it is ready, while the title screen is up. (?no-prog-info: not) Not while a war is played:
+			// each question held up the game for 20 to 50 ms there, and most of the later programs are never used.
 			const info = !/[?&]no-prog-info\b/.test(location.search);
-			const finished = (prog) => { if (info) { raw.getUniformBlockIndex.call(gl, prog, 'it'); raw.getUniformLocation.call(gl, prog, 'it'); } };
+			const finished = (prog) => { if (info && (preparing || !window.ironTidesPlaying)) { raw.getUniformBlockIndex.call(gl, prog, 'it'); raw.getUniformLocation.call(gl, prog, 'it'); } };
 			const sweep = () => { for (let i = open.length - 1; i >= 0; i--) if (raw.getProgramParameter.call(gl, open[i], para.COMPLETION_STATUS_KHR) !== false) { finished(open[i]); open.splice(i, 1); } };
+			const under_way = (n, what) => console.log(`[page] ${n} graphics programs ${what} after ${Math.round(performance.now() - t0)} ms, ${window.itHandedOut} in use already (${at_once} at once)`);
+			let k = 0;
 			for (const [vs, fs, names, out] of list.programs) {
+				if (k === later) {                // (what a war needs to begin: done when the last of them is)
+					under_way(later, 'under way');
+					while (open.length) { await new Promise((f) => { setTimeout(f, 10); }); if (gl.isContextLost()) return; sweep(); }
+					preparing = false;
+				}
+				k += 1;
 				const key = keyOf([vs, fs], names, out);
 				if (asked.get(key) > 0) { asked.set(key, asked.get(key) - 1); continue; }
-				while (open.length >= at_once) {
+				while (open.length >= (k > later && window.ironTidesPlaying ? 2 : at_once) || (k > later && stand_back)) {
 					await new Promise((f) => { setTimeout(f, 10); });
 					if (gl.isContextLost()) return;
 					sweep();
@@ -343,7 +360,7 @@ window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
 				open.push(prog);
 				gl.flush();
 			}
-			console.log(`[page] ${list.programs.length} graphics programs under way after ${Math.round(performance.now() - t0)} ms, ${window.itHandedOut} in use already (${at_once} at once)`);
+			under_way(list.programs.length, later < list.programs.length ? 'made' : 'under way');
 			while (info && open.length) {     // (the last ones: their questions too)
 				await new Promise((f) => { setTimeout(f, 10); });
 				if (gl.isContextLost()) return;
@@ -364,7 +381,7 @@ window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":11646568,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":12349112,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
