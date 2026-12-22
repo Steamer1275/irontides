@@ -38,7 +38,7 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = '9a2029b4f590f8f6aa78386055f362cd2fc2c4301863271b08385dd0b97a1a77';
+window.itBuild = 'ca329f151aaa7b0bc6387d397e1322e843f0a94e59a1e8edf1e1f189d559e05a';
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
 window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
@@ -114,23 +114,198 @@ window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
 			.catch(() => console.warn('no relay list'));
 		setTimeout(relays, 3600000);
 	})();
+	// 10. The engine tells the graphics card in every frame what the card knows already: of 21,000 commands, 12,000 said again how the points of a mesh lie in memory (three
+	//     for each of up to nine columns before a draw, one more to switch each off after it), others set a value that was set. The page notes what the engine wants and hands
+	//     on only what is different from what the card has, right before a draw: a millisecond of every frame in a late war. It has to come before all others: it sits right at
+	//     the card. dist/lab/glchecked.js compared 100,000 settings with the card's own. (?gl-all: every command goes out)
+	const REAL = window.WebGL2RenderingContext && WebGL2RenderingContext.prototype;
+	if (REAL && !/[?&]gl-all\b/.test(location.search)) {
+		const GL = REAL, R = {};
+		for (const f of ['bindVertexArray', 'deleteVertexArray', 'bindBuffer', 'deleteBuffer', 'bindBufferBase', 'bindBufferRange', 'beginTransformFeedback', 'enableVertexAttribArray',
+			'disableVertexAttribArray', 'vertexAttribPointer', 'vertexAttribIPointer', 'vertexAttribDivisor', 'getParameter', 'useProgram', 'deleteProgram', 'activeTexture', 'bindTexture',
+			'deleteTexture']) R[f] = GL[f];
+		const ARRAY = 0x8892, ELEMENT = 0x8893, FEEDBACK = 0x8C8E;
+		// A vertex array: which columns are on, and four numbers and a buffer for each (kind, stride, start, divisor). w: what the engine wants, h: what the card has.
+		class Columns {
+			constructor() {
+				this.want = 0; this.have = 0; this.dirty = 0; this.element = null;
+				this.wb = new Array(32).fill(null); this.hb = new Array(32).fill(null);
+				this.w = new Int32Array(128); this.h = new Int32Array(128);
+				for (let i = 0; i < 128; i += 4) this.h[i] = -1;
+			}
+		}
+		const begin = (gl) => {
+			const s = { vao: null, vaoHas: null, plain: new Columns(), col: null, buf: null, bufHas: null, prog: null, unit: 0x84C0, tex: new Array(512).fill(null) };
+			s.col = s.plain;
+			Object.defineProperty(gl, 'itS', { value: s });
+			return s;
+		};
+		const vao = (gl, s) => { if (s.vaoHas !== s.vao) { R.bindVertexArray.call(gl, s.vao); s.vaoHas = s.vao; } };
+		const buf = (gl, s, b) => { if (s.bufHas !== b) { R.bindBuffer.call(gl, ARRAY, b); s.bufHas = b; } };
+		const flush = (gl, s) => {
+			vao(gl, s);
+			const c = s.col, w = c.w, h = c.h;
+			let d = c.dirty;
+			c.dirty = 0;
+			while (d !== 0) {
+				const i = 31 - Math.clz32(d), bit = 1 << i, k = i << 2;
+				d ^= bit;
+				if ((c.want & bit) !== 0) {
+					const b = c.wb[i];
+					if (w[k] !== h[k] || w[k + 2] !== h[k + 2] || w[k + 1] !== h[k + 1] || b !== c.hb[i]) {
+						buf(gl, s, b);
+						const p = w[k];
+						if ((p & 16) !== 0) R.vertexAttribIPointer.call(gl, i, p & 7, p >>> 8, w[k + 1], w[k + 2]);
+						else R.vertexAttribPointer.call(gl, i, p & 7, p >>> 8, (p & 8) !== 0, w[k + 1], w[k + 2]);
+						h[k] = p; h[k + 1] = w[k + 1]; h[k + 2] = w[k + 2]; c.hb[i] = b;
+					}
+					if (w[k + 3] !== h[k + 3]) { R.vertexAttribDivisor.call(gl, i, w[k + 3]); h[k + 3] = w[k + 3]; }
+					if ((c.have & bit) === 0) { R.enableVertexAttribArray.call(gl, i); c.have |= bit; }
+				} else if ((c.have & bit) !== 0) { R.disableVertexAttribArray.call(gl, i); c.have &= ~bit; }
+			}
+		};
+		GL.bindVertexArray = function (v) {
+			const s = this.itS || begin(this);
+			v = v || null;
+			if (s.vao === v) return;
+			s.vao = v;
+			s.col = v === null ? s.plain : v.itC || (v.itC = new Columns());
+		};
+		GL.deleteVertexArray = function (v) {
+			const s = this.itS || begin(this);
+			if (v && s.vao === v) { s.vao = null; s.col = s.plain; }
+			if (v && s.vaoHas === v) s.vaoHas = null;
+			R.deleteVertexArray.call(this, v);
+		};
+		GL.bindBuffer = function (target, b) {
+			const s = this.itS || begin(this);
+			b = b || null;
+			if (target === ARRAY) { s.buf = b; return; }
+			if (target === ELEMENT) { vao(this, s); if (s.col.element === b) return; s.col.element = b; }
+			R.bindBuffer.call(this, target, b);
+		};
+		GL.deleteBuffer = function (b) {          // (it leaves the bindings and the vertex array that is bound at that moment, no other)
+			const s = this.itS || begin(this);
+			if (b) {
+				vao(this, s);
+				if (s.buf === b) s.buf = null;
+				if (s.bufHas === b) s.bufHas = null;
+				const c = s.col;
+				if (c.element === b) c.element = null;
+				for (let i = 0; i < 32; i++) { if (c.wb[i] === b) c.wb[i] = null; if (c.hb[i] === b) { c.hb[i] = null; c.h[i << 2] = -1; } }
+			}
+			R.deleteBuffer.call(this, b);
+		};
+		// Whoever fills, reads or asks about the bound buffer gets the right one; and a buffer the card writes into (particles) must not be bound anywhere else.
+		for (const f of ['bufferData', 'bufferSubData', 'getBufferSubData', 'getBufferParameter']) {
+			const raw = GL[f];
+			GL[f] = function (target) { const s = this.itS || begin(this); if (target === ARRAY) buf(this, s, s.buf); else if (target === ELEMENT) vao(this, s); return raw.apply(this, arguments); };
+		}
+		for (const f of ['copyBufferSubData', 'beginTransformFeedback', 'getVertexAttrib', 'getVertexAttribOffset']) {
+			const raw = GL[f];
+			GL[f] = function () { const s = this.itS || begin(this); flush(this, s); buf(this, s, s.buf); return raw.apply(this, arguments); };
+		}
+		for (const f of ['bindBufferBase', 'bindBufferRange']) {
+			const raw = R[f];
+			GL[f] = function (target) { if (target === FEEDBACK) { const s = this.itS || begin(this); vao(this, s); buf(this, s, s.buf); } return raw.apply(this, arguments); };
+		}
+		GL.enableVertexAttribArray = function (i) { const c = (this.itS || begin(this)).col, bit = 1 << i; c.want |= bit; c.dirty |= bit; };
+		GL.disableVertexAttribArray = function (i) { const c = (this.itS || begin(this)).col, bit = 1 << i; c.want &= ~bit; c.dirty |= bit; };
+		GL.vertexAttribPointer = function (i, size, type, normalized, stride, start) {
+			const s = this.itS || begin(this), c = s.col, k = i << 2;
+			c.w[k] = size | (normalized ? 8 : 0) | (type << 8); c.w[k + 1] = stride; c.w[k + 2] = start; c.wb[i] = s.buf; c.dirty |= 1 << i;
+		};
+		GL.vertexAttribIPointer = function (i, size, type, stride, start) {
+			const s = this.itS || begin(this), c = s.col, k = i << 2;
+			c.w[k] = size | 16 | (type << 8); c.w[k + 1] = stride; c.w[k + 2] = start; c.wb[i] = s.buf; c.dirty |= 1 << i;
+		};
+		GL.vertexAttribDivisor = function (i, n) { const c = (this.itS || begin(this)).col; c.w[(i << 2) + 3] = n; c.dirty |= 1 << i; };
+		const draw = (f, make) => { GL[f] = make(GL[f], (gl) => { const s = gl.itS || begin(gl); if (s.vaoHas !== s.vao || s.col.dirty !== 0) flush(gl, s); }); };
+		draw('drawArrays', (raw, ready) => function (mode, first, n) { ready(this); raw.call(this, mode, first, n); });
+		draw('drawElements', (raw, ready) => function (mode, n, type, start) { ready(this); raw.call(this, mode, n, type, start); });
+		draw('drawArraysInstanced', (raw, ready) => function (mode, first, n, many) { ready(this); raw.call(this, mode, first, n, many); });
+		draw('drawElementsInstanced', (raw, ready) => function (mode, n, type, start, many) { ready(this); raw.call(this, mode, n, type, start, many); });
+		draw('drawRangeElements', (raw, ready) => function (mode, a, b, n, type, start) { ready(this); raw.call(this, mode, a, b, n, type, start); });
+		GL.getParameter = function (name) {
+			const s = this.itS || begin(this);
+			return name === 0x8894 ? s.buf : name === 0x85B5 ? s.vao : name === 0x8895 ? s.col.element : R.getParameter.call(this, name);
+		};
+		GL.useProgram = function (p) { const s = this.itS || begin(this); if (s.prog === p) return; s.prog = p; R.useProgram.call(this, p); };
+		GL.deleteProgram = function (p) { const s = this.itS || begin(this); if (s.prog === p) s.prog = undefined; R.deleteProgram.call(this, p); };
+		GL.activeTexture = function (u) { const s = this.itS || begin(this); if (s.unit === u) return; s.unit = u; R.activeTexture.call(this, u); };
+		GL.bindTexture = function (target, t) {
+			const s = this.itS || begin(this), k = ((s.unit - 0x84C0) << 2) | (target === 0x0DE1 ? 0 : target === 0x8513 ? 1 : target === 0x806F ? 2 : 3);
+			t = t || null;
+			if (s.tex[k] === t) return;
+			s.tex[k] = t;
+			R.bindTexture.call(this, target, t);
+		};
+		GL.deleteTexture = function (t) { const s = this.itS || begin(this); if (t) for (let i = 0; i < 512; i++) if (s.tex[i] === t) s.tex[i] = null; R.deleteTexture.call(this, t); };
+		// A program keeps its values, and the object that names one is made anew when the program is.
+		for (const f of ['uniform1ui', 'uniform1i', 'uniform1f']) {
+			const raw = GL[f];
+			GL[f] = function (l, x) { if (l) { if (l.itV === x) return; l.itV = x; } raw.call(this, l, x); };
+		}
+		const known = (l, data, start, count, n) => {          // true: the program has these n numbers already
+			if (!l) return false;
+			if (count !== n || start === undefined) { l.itV = undefined; return false; }
+			let v = l.itV, i = 0;
+			if (v === undefined) v = l.itV = new Float32Array(n).fill(NaN);
+			while (i < n && v[i] === data[start + i]) i++;
+			if (i === n) return true;
+			for (; i < n; i++) v[i] = data[start + i];
+			return false;
+		};
+		for (const [f, n] of [['uniform3fv', 3], ['uniform4fv', 4]]) {
+			const raw = GL[f];
+			GL[f] = function (l, data, start, count) { if (known(l, data, start, count, n)) return; raw.call(this, l, data, start, count); };
+		}
+		const matrix = GL.uniformMatrix4fv;
+		GL.uniformMatrix4fv = function (l, transpose, data, start, count) { if (known(l, data, start, count, 16)) return; matrix.call(this, l, transpose, data, start, count); };
+	}
+	// 12. The captured mouse (a soldier's or driver's seat) comes straight from the hand, as the PC version reads it. The browser's own way goes through Windows' pointer
+	//     acceleration, under which a calm movement turns the view less far than on the PC. A browser that cannot do it gets the ordinary lock.
+	const lock = window.Element && Element.prototype.requestPointerLock;
+	if (lock) {
+		Element.prototype.requestPointerLock = function () {
+			const got = lock.call(this, { unadjustedMovement: true });
+			return got && got.catch ? got.catch((e) => { if (e && e.name === 'NotSupportedError') return lock.call(this); console.log(`[page] no mouse lock: ${e && e.name}`); return undefined; }) : got;
+		};
+	}
 	// 3. Once a frame the engine asks the graphics card whether the scissor test is on and whether a framebuffer is complete. Each
 	//    such question waits until the card has worked through everything sent so far: 18 of 30 ms of every frame on a fast PC
 	//    (2026-12-13). The page knows both answers: it sees the test being switched, and a framebuffer found complete once stays so.
 	const GL = window.WebGL2RenderingContext && WebGL2RenderingContext.prototype;
 	if (GL) {
-		const SCISSOR_TEST = 0x0C11, FRAMEBUFFER = 0x8D40, DRAW_FRAMEBUFFER = 0x8CA9, COMPLETE = 0x8CD5;
-		const { enable, disable, getParameter, checkFramebufferStatus, bindFramebuffer } = GL;
+		const SCISSOR_TEST = 0x0C11, FRAMEBUFFER = 0x8D40, DRAW_FRAMEBUFFER = 0x8CA9, READ_FRAMEBUFFER = 0x8CA8, COMPLETE = 0x8CD5;
+		const { enable, disable, getParameter, checkFramebufferStatus, bindFramebuffer, bindRenderbuffer, renderbufferStorageMultisample, framebufferRenderbuffer, blitFramebuffer } = GL;
 		GL.enable = function (cap) { if (cap === SCISSOR_TEST) this.itScissor = true; enable.call(this, cap); };
 		GL.disable = function (cap) { if (cap === SCISSOR_TEST) this.itScissor = false; disable.call(this, cap); };
 		GL.getParameter = function (name) { return name === SCISSOR_TEST ? !!this.itScissor : getParameter.call(this, name); };
-		GL.bindFramebuffer = function (target, fb) { if (target === FRAMEBUFFER || target === DRAW_FRAMEBUFFER) this.itDraw = fb; bindFramebuffer.call(this, target, fb); };
+		GL.bindFramebuffer = function (target, fb) { if (target !== READ_FRAMEBUFFER) this.itDraw = fb; if (target !== DRAW_FRAMEBUFFER) this.itRead = fb; bindFramebuffer.call(this, target, fb); };
 		GL.checkFramebufferStatus = function (target) {
 			const fb = target === FRAMEBUFFER || target === DRAW_FRAMEBUFFER ? this.itDraw : null;
 			if (fb && fb.itComplete) return COMPLETE;
 			const status = checkFramebufferStatus.call(this, target);
 			if (fb && status === COMPLETE) fb.itComplete = true;
 			return status;
+		};
+		// 11. The water needs the depth of everything behind it, so the engine copies the depth of the picture once a frame, and the stencil with it, which nothing in the
+		//     game uses. Chrome on Windows cannot take the stencil out of a smoothed picture (multisampling) on the card: it waited for the card, fetched every pixel and
+		//     sent it back, 4 to 6 ms of each frame at 1600x900 and 1920x1080, 10 at 2560x1440: half of all the work of the browser's graphics process, and what every
+		//     frame waited for (2026-12-22, "looking around feels slow"). Without it: 0.1 ms, and the depth is the same to the last bit.
+		const DEPTH = 0x100, STENCIL = 0x400;
+		GL.bindRenderbuffer = function (target, r) { this.itRb = r; bindRenderbuffer.call(this, target, r); };
+		GL.renderbufferStorageMultisample = function (target, n, format, w, h) { if (this.itRb) this.itRb.itMany = n > 0; renderbufferStorageMultisample.call(this, target, n, format, w, h); };
+		GL.framebufferRenderbuffer = function (target, at, kind, r) {
+			const fb = target === READ_FRAMEBUFFER ? this.itRead : this.itDraw;
+			if (fb && at === 0x821A) fb.itDepth = r;
+			framebufferRenderbuffer.call(this, target, at, kind, r);
+		};
+		GL.blitFramebuffer = function (a, b, c, d, e, f, g, h, mask, how) {
+			const from = this.itRead;
+			if ((mask & (DEPTH | STENCIL)) === (DEPTH | STENCIL) && from && from.itDepth && from.itDepth.itMany) mask &= ~STENCIL;
+			blitFramebuffer.call(this, a, b, c, d, e, f, g, h, mask, how);
 		};
 	}
 	// 4. On a first visit every shader is compiled on this PC. The engine starts each material with two versions that have everything
@@ -381,7 +556,7 @@ window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":12349112,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":12349464,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
