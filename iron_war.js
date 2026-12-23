@@ -8,6 +8,7 @@
 //                      the builds before it (engines/<id>/iron_war.wasm + iron_data.json, listed in iron_engines.json): a saved war is the war's journal
 //                      played again, so a change of the rules would fail its digest. Not there: state "error", errorKind "engine_missing".
 //                      key: a name for the war's slot (the save file's name): the war's memory is then kept beside the save, see "the war's memory" below.
+//                      data: the file with the war's numbers beside the engine, one for each world ("iron_data.json" = the modern war, the default).
 //     .progress        0-100 while a long war is played again (CONTINUE), else -1       .how  "new" | "replay" | "memory" (how the war came)
 //     .engine          the id of the engine that was loaded (the page writes it into the save file)
 //                      iron_engines.json may also say "replaced_by": {old id: new id}: a save of the old engine starts the NEW one (a rules-neutral build that fixed what the old
@@ -362,7 +363,7 @@
         const repl = (info.replaced_by || {})[asked];
         const chain = repl && repl !== asked ? [repl].concat((info.keep_own_on_fail || []).includes(asked) ? [asked] : []) : [asked];
         const have = (id) => !newest || id === newest || (info.engines || []).includes(id);
-        const urlsOf = (id) => { const dir = !newest || id === newest ? '' : `engines/${id}/`; return { wasmUrl: new URL(`${dir}iron_war.wasm`, base).href, dataUrl: new URL(`${dir}iron_data.json`, base).href }; };
+        const urlsOf = (id) => { const dir = !newest || id === newest ? '' : `engines/${id}/`; return { wasmUrl: new URL(`${dir}iron_war.wasm`, base).href, dataUrl: new URL(dir + (o.data || 'iron_data.json'), base).href }; };
         const missing = chain.filter((id) => !have(id));
         if (missing.length === chain.length) {
           this.engine = asked;
