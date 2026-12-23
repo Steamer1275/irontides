@@ -38,12 +38,12 @@ html, body { margin: 0; height: 100%; background: #0b151e; color: #f1f6f8; overf
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = 'c40a766d2fbae7cbf470c5c217b927951a08a996da6b39f1b259fc38556a8f79';
+window.itBuild = 'd4ff33cc583eeb54559b5b05c8579f84fa8bd6e98283435aad4e244d61b302bf';
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
 window.itSounds = 'sounds.pck?v=4594d804ca82'; window.itSoundsBytes = 24719904;
 //    The animals of the dinosaur world are another one, fetched only for somebody who picks DINOSAURS or opens the link to such a war (client/dino_pack.gd).
-window.itDinos = 'dino.pck?v=61428a99be08'; window.itDinosBytes = 9166336;
+window.itDinos = 'dino.pck?v=94daae6435f5'; window.itDinosBytes = 9294648;
 (function () {
 	// 1. The engine has an audio worklet report all the time how far every playing sound is: 4 % of a battle's time for something the
 	//    game never asks. A silent stand-in takes its place. And on plain http:// (a friend's address has no
@@ -591,7 +591,7 @@ window.itDinos = 'dino.pck?v=61428a99be08'; window.itDinosBytes = 9166336;
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":11830624,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":11856992,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
