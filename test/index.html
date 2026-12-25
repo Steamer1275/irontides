@@ -52,7 +52,7 @@ html.phone { --env-l: env(safe-area-inset-left, 0px); --env-t: env(safe-area-ins
 	overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html.phone, html.phone body { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; }
 html.phone * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
-html.phone input { -webkit-user-select: text; user-select: text; }
+html.phone input, html.phone textarea { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 html.phone button { touch-action: manipulation; margin: 0; border: 0; border-radius: 6px; font: 700 18px "Segoe UI", system-ui, sans-serif; color: #f1f6f8; background: #24394a; }
 html.phone button:active { filter: brightness(1.25); transform: scale(.98); }
 
@@ -105,6 +105,16 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 #ask input { flex: 1; min-width: 0; height: 52px; padding: 0 14px; font: 600 20px "Segoe UI", system-ui, sans-serif; color: #f1f6f8; background: #09121a; border: 2px solid #8fc7ff; border-radius: 6px; outline: none; }
 #ask button { height: 52px; min-width: 76px; }
 #ask .ok { color: #08130c; background: #9edb9b; }
+/* what happened on this phone, to copy */
+#rep { position: fixed; inset: 0; z-index: 96; display: flex; flex-direction: column; gap: 8px; padding: calc(12px + var(--env-t)) calc(16px + var(--env-r)) calc(12px + var(--env-b)) calc(16px + var(--env-l)); background: #0b151e; }
+#rep b { font-size: 20px; }
+#rep p { margin: 0; font-size: 14px; line-height: 1.35; color: #c6d6e0; }
+#rep textarea { flex: 1; min-height: 0; padding: 8px; resize: none; white-space: pre; font: 12px/1.35 ui-monospace, Consolas, monospace; color: #dbe7ee; background: #09121a; border: 1px solid #45627a; border-radius: 6px; touch-action: auto; }
+#rep div { display: flex; gap: 10px; }
+#rep button { flex: 1; height: 50px; }
+#rep .ok { flex: 2; color: #08130c; background: #9edb9b; }
+#ph .rep { position: absolute; right: calc(14px + var(--env-r)); top: calc(12px + var(--env-t)); min-height: 44px; padding: 0 14px; font-size: 14px; font-weight: 600; color: #dbe7ee; background: rgba(9,18,26,.75); }
+@media (orientation: portrait) { #ph .rep { position: static; } }
 #shade { display: none; position: fixed; inset: 0; z-index: 24; background: rgba(5,10,15,.55); }
 #shade.up { display: block; }
 </style>
@@ -125,7 +135,7 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = 'd237cee78bf2756e07830bf952f7065c0dce2cb3c9726f6af948ada2a21f65c3';
+window.itBuild = 'a6c051c7ecd3c5404dbb862a931156bd9b952d992c0eb0b9e2f677ff25d1a93d';
 window.itMB = 41;   // (what a first visit downloads: tools/build_web.ps1)
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
@@ -145,6 +155,7 @@ window.itTroops = 'troops.pck?v=bff2a10f1a6a'; window.itTroopsBytes = 3966940;
 //     window.itPage.progress(done, total), .fail(text), .started()     what the start of the game (shell.html, below) reports
 //     window.itPage.want(json)   the game: {"play": in a war, "alone": nobody else in it, "war": {what to go back to} or null}
 //     window.itPage.hear(f)      the game: f(what, detail) is called with hidden | shown | upright | sideways | edges | back | cancel | keyboard | lost | typed | typing | sent
+//     window.itPage.report()     what happened on this phone, for the player to copy (nothing is ever sent by the page)
 //     window.itPage.ask(title, text, max)   a field of the page for writing: "typing" with each letter, "sent" with OK, "typed" when it closes
 window.itPhone = (() => {
 	const q = new URLSearchParams(location.search);
@@ -160,6 +171,33 @@ if (window.itPhone) (function () {
 		get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
 		set(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* a private window */ } },
 	};
+	// ---- what happened on this phone, for whoever has to find out why something went wrong: the last lines that the page and the game said, of this run, of the one before it and of
+	//      the last one that fell over. HELP in the game and the first picture show it, and the player copies it with a tap of their own; the page sends nothing anywhere.
+	const opened = Date.now(), first = [], minutes = [], last = [], heaps = [];
+	let news = false, same = '', times = 1;
+	for (const k of ['instantiate', 'instantiateStreaming']) {      // (how much memory the game has taken: what a phone falls over)
+		const was = WebAssembly[k];
+		if (was) WebAssembly[k] = (...a) => was.apply(WebAssembly, a).then((r) => { try { for (const x of Object.values((r.instance || r).exports || {})) if (x instanceof WebAssembly.Memory) heaps.push(x); } catch (e) { /* */ } return r; });
+	}
+	const taken = () => Math.round(heaps.reduce((n, m) => n + m.buffer.byteLength, 0) / 1048576);
+	const plain = (t) => t.replace(/\broom '?[A-Za-z0-9-]{4,}'?/g, 'room (hidden)').replace(/([?&]room=)[^&\s"']+/g, '$1(hidden)').replace(/[\s\0]+/g, ' ').trim().slice(0, 190);
+	const keep = (bad, a) => {
+		let t; try { t = plain(a.map(String).join(' ')); } catch (e) { return; }
+		if (!t) return;
+		news = true;
+		if (/ minute \d+: /.test(t)) { minutes.push(`${t}, game ${taken()} MB`); if (minutes.length > 40) minutes.shift(); return; }
+		if (bad) t = `! ${t}`;
+		if (first.length < 14) { first.push(t); return; }
+		const kind = t.replace(/\d+/g, '#');
+		if (kind === same && last.length) { times += 1; last[last.length - 1] = `${t} (${times} times)`; return; }
+		same = kind; times = 1; last.push(t); if (last.length > 45) last.shift();
+	};
+	for (const k of ['log', 'info', 'warn', 'error']) { const was = console[k].bind(console); console[k] = (...a) => { was(...a); keep(k === 'warn' || k === 'error', a); }; }
+	window.addEventListener('error', (e) => keep(true, [`${e.message} (${String(e.filename || '').split('/').pop()}:${e.lineno})`]));
+	const before = store.get('itLog');
+	const now = () => ({ from: opened, at: Date.now(), page: window.itBuild || '', first, minutes, last });
+	const write = () => { if (news && began) { news = false; store.set('itLog', now()); } };      // (only what came after START: a page that was opened and closed again must not wipe out the run one wants to see)
+
 	// (only here: on a PC the browser would offer to install the page)
 	const link = document.createElement('link'); link.rel = 'manifest'; link.href = 'phone/app.webmanifest'; document.head.appendChild(link);
 
@@ -169,7 +207,8 @@ if (window.itPhone) (function () {
 	let again = tooMuch && Date.now() - tooMuch.at < 6 * 3600e3 ? tooMuch.n : 0;
 	let back = store.get('itWar');
 	if (back && (Date.now() - back.at > (back.kind === 'friend' ? 3 : 24 * 14) * 3600e3 || (room && back.room !== room))) back = null;
-	if (back && !back.left && Date.now() - back.at < 3600e3) { again += 1; store.set('itCrash', { n: again, at: Date.now() }); }      // (nobody closed it: it fell over)
+	if (back && !back.left && Date.now() - back.at < 3600e3) { again += 1; store.set('itCrash', { n: again, at: Date.now() }); if (before) store.set('itFall', before); }      // (nobody closed it: it fell over)
+	const fall = store.get('itFall');
 	window.itGoOn = '';
 
 	// ---- the size of the picture. A phone of today has three real points a "phone pixel": 2532 x 1170 of them on a small iPhone, more than a big PC screen, for a card with a
@@ -207,8 +246,9 @@ if (window.itPhone) (function () {
 	portrait.addEventListener('change', () => { soon(); tell(upright() ? 'upright' : 'sideways'); });
 
 	// ---- nothing of the browser's own between the fingers and the war: no zoom, no pulling the page, no menu of a held finger
-	for (const k of ['gesturestart', 'gesturechange', 'gestureend', 'selectstart', 'dragstart']) document.addEventListener(k, (e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); }, { passive: false });
-	document.addEventListener('touchmove', (e) => { if (e.cancelable && !(e.target instanceof HTMLInputElement)) e.preventDefault(); }, { passive: false });
+	const text = (e) => e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement;
+	for (const k of ['gesturestart', 'gesturechange', 'gestureend', 'selectstart', 'dragstart']) document.addEventListener(k, (e) => { if (!text(e.target)) e.preventDefault(); }, { passive: false });
+	document.addEventListener('touchmove', (e) => { if (e.cancelable && !text(e.target)) e.preventDefault(); }, { passive: false });
 	document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 	window.addEventListener('scroll', () => window.scrollTo(0, 0));
 
@@ -233,7 +273,7 @@ if (window.itPhone) (function () {
 	//      a touch, so every touch adds one until there are four in stock: pressed twice in a row it still stays here.
 	let steps = 0;
 	const arm = () => { if (steps < 4) { steps += 1; try { history.pushState({ it: steps }, ''); } catch (e) { /* */ } } };
-	window.addEventListener('popstate', (e) => { if (!began) return; steps = (e.state && e.state.it) || 0; if (steps < 1) arm(); if (shut()) return; tell('back'); });
+	window.addEventListener('popstate', (e) => { if (!began) return; steps = (e.state && e.state.it) || 0; if (steps < 1) arm(); if (put() || shut()) return; tell('back'); });
 	window.addEventListener('click', () => { if (!began) return; wake(); whole(); arm(); }, true);
 	window.addEventListener('touchcancel', (e) => tell('cancel', Array.from(e.changedTouches, (t) => (window.itFingerOf ? window.itFingerOf(t.identifier) : t.identifier)).join()), true);   // (before the canvas hears it: the engine makes a plain lift of it)
 	window.addEventListener('touchend', () => { touched = Date.now(); if (began) { wake(); whole(); arm(); } }, true);
@@ -251,18 +291,18 @@ if (window.itPhone) (function () {
 		} else if (!want && lamp) { lamp.release().catch(() => {}); lamp = null; }
 	}
 	let beat = 0;
-	setInterval(() => { light(); beat += 1; if (beat % 8 === 0 && war.play && !document.hidden && !leaving) note(''); }, 4000);     // (and the way back knows how long ago the war was seen last)
+	setInterval(() => { light(); beat += 1; if (beat % 2 === 0) write(); if (beat % 8 === 0 && war.play && !document.hidden && !leaving) note(''); }, 4000);     // (and the way back knows how long ago the war was seen last)
 
 	// ---- interrupted: another app, a call, the screen locked. The game saves at once (phone_page.gd); a war played alone stands still, and after a moment the page rests too.
 	let away = 0;
 	window.itSleeps = () => document.hidden && !!away && Date.now() - away > 5000 && (war.alone || !war.play);      // (shell.html 2.: no frames then)
 	const note = (how) => { const w = store.get('itWar'); if (w) store.set('itWar', { ...w, at: Date.now(), left: how }); };
 	document.addEventListener('visibilitychange', () => {
-		if (document.hidden) { away = Date.now(); tell('hidden'); note('hidden'); mute(); }
+		if (document.hidden) { away = Date.now(); tell('hidden'); note('hidden'); mute(); write(); }
 		else { const s = away ? (Date.now() - away) / 1000 : 0; away = 0; touched = Date.now(); note(''); wake(); soon(); light(); tell('shown', s.toFixed(1)); }
 	});
-	window.addEventListener('pagehide', () => { if (!leaving) note('closed'); });
-	document.addEventListener('freeze', () => note('hidden'));
+	window.addEventListener('pagehide', () => { if (!leaving) note('closed'); write(); });
+	document.addEventListener('freeze', () => { note('hidden'); write(); });
 
 	// ---- the picture card gives up (the phone needed its memory elsewhere): the war itself is still there. Saved, and the page begins anew.
 	document.addEventListener('webglcontextlost', (e) => {
@@ -270,7 +310,7 @@ if (window.itPhone) (function () {
 		console.warn('[phone] the graphics are gone');
 		tell('lost');
 		card(`<h1>IRON TIDES</h1><p class="warn">Your phone took the picture away to make room for something else.</p><p>Your war is saved. The game opens again.</p>`);
-		note('closed'); leaving = true;
+		note('closed'); leaving = true; write();
 		setTimeout(() => location.reload(), 2500);
 	}, true);
 
@@ -324,7 +364,9 @@ if (window.itPhone) (function () {
 			store.set('itHint', said + 1);
 			html += `<div class="tip">${SHARE}<span>For the whole screen: Share, then<br><b>Add to Home Screen</b>, and start from there.</span></div>`;
 		}
-		const c = card(html);
+		if (before && (again || self.itChannel)) html += '<button class="rep" id="phRep">Something went wrong? Copy a report</button>';
+		const c = card(html), rep = c.querySelector('#phRep');
+		if (rep) rep.onclick = report;
 		c.querySelector('#phGo').onclick = () => { if (back) goBack(); start(); };
 		const m = c.querySelector('#phMenu');
 		if (m) m.onclick = () => { back = null; start(); };
@@ -341,7 +383,8 @@ if (window.itPhone) (function () {
 		const st = document.querySelector('#turn .st'); if (st) st.textContent = line;
 	}
 	function fail(text) {
-		const c = card(`<h1>IRON TIDES</h1><p class="warn"></p><button class="go" id="phAgain">TRY AGAIN</button>`);
+		const c = card(`<h1>IRON TIDES</h1><p class="warn"></p><button class="go" id="phAgain">TRY AGAIN</button><button class="rep" id="phRep">Copy a report</button>`);
+		c.querySelector('#phRep').onclick = report;
 		c.querySelector('.warn').innerText = text.replace(/press F5/i, 'try again').replace(/[^.]*\bon a PC\b[^.]*\./, '');
 		c.querySelector('#phAgain').onclick = () => location.reload();
 	}
@@ -349,6 +392,31 @@ if (window.itPhone) (function () {
 		loading = false; store.set('itHad', window.itBuild);
 		const st = document.querySelector('#turn .st'); if (st) st.textContent = '';
 	}
+
+	// ---- the report itself, over everything, with a button of the page: a browser lets one copy only with a real tap
+	const at = (ms) => new Date(ms).toISOString().slice(5, 16).replace('T', ' ');
+	const run = (name, r) => (r && r.first ? ['', `== ${name}: ${at(r.from)} to ${at(r.at)} UTC, page ${String(r.page).slice(0, 12)}`, ...r.first, '...', ...r.minutes, '...', ...r.last] : []);
+	function words() {
+		const n = navigator, s = window.screen;
+		return [`IRON TIDES${self.itChannel ? ` (${self.itChannel})` : ''}: what happened on this phone`, n.userAgent,
+			`screen ${s.width}x${s.height} at ${realDpr.call(window)}, drawn at ${window.devicePixelRatio}; page ${realW.call(window)}x${realH.call(window)}, edges ${edges}; ${document.fullscreenElement ? 'whole screen' : installed ? 'from the Home Screen' : 'in the browser'}${upright() ? ', upright' : ''}`,
+			`${n.hardwareConcurrency || '?'} cores, ${n.deviceMemory || '?'} GB as the browser says, ${n.onLine ? 'online' : 'OFFLINE'}, fell over ${again} times in six hours`,
+			...run('now', now()), ...run('the time before', before), ...(fall && fall.from !== (before || {}).from ? run('when it last fell over', fall) : [])].join('\n');
+	}
+	function report() {
+		put();
+		const r = document.createElement('div'); r.id = 'rep';
+		r.innerHTML = '<b>Something wrong?</b><p>Copy this and send it to whoever gave you the link. It says what phone this is and what the game did last. The game itself sends nothing.</p><textarea readonly></textarea><div><button class="ok">COPY</button><button class="no">CLOSE</button></div>';
+		document.body.appendChild(r);
+		const t = r.querySelector('textarea'), ok = r.querySelector('.ok'); t.value = words();
+		ok.onclick = async () => {
+			let done = false;
+			try { await navigator.clipboard.writeText(t.value); done = true; } catch (e) { t.focus(); t.setSelectionRange(0, t.value.length); try { done = document.execCommand('copy'); } catch (e2) { /* */ } }
+			ok.textContent = done ? 'COPIED' : 'HOLD THE TEXT TO COPY IT';
+		};
+		r.querySelector('.no').onclick = put;
+	}
+	const put = () => { const r = document.getElementById('rep'); if (r) r.remove(); return !!r; };       // (true: it was open)
 
 	// ---- writing. The engine's fields are painted, a phone opens its keyboard only for a field of the page, and half of the screen is under it then: so the page has one, at the top.
 	let asked = null;
@@ -390,7 +458,7 @@ if (window.itPhone) (function () {
 
 	let kept = false;
 	window.itPage = {
-		gate, progress, fail, started, ask: (t, v, n) => { ask(t, v, n); }, shut: () => { shut(); },
+		gate, progress, fail, started, report, ask: (t, v, n) => { ask(t, v, n); }, shut: () => { shut(); },
 		hear(f) { ear = f; }, state: () => JSON.stringify({ hidden: document.hidden, upright: upright(), away: away ? (Date.now() - away) / 1000 : 0, installed, apple, crashes: again, dpr: window.devicePixelRatio, real_dpr: realDpr.call(window) }),
 		want(json) { const w = JSON.parse(json); war.play = !!w.play; war.alone = !!w.alone; if (war.play && !kept) { kept = true; if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then((y) => console.log(`[phone] the saved wars ${y ? 'stay' : 'may be cleared when the phone is full'}`), () => {}); } if ('war' in w) store.set('itWar', w.war ? { ...w.war, at: Date.now(), left: document.hidden ? 'hidden' : '' } : null); light(); },
 		leave(to) { leaving = true; if (to) location.href = to; else location.reload(); },
@@ -970,7 +1038,7 @@ if (window.itPhone) (function () {
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13485352,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13486568,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
