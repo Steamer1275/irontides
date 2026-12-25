@@ -135,7 +135,7 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = 'cd453db7d027f9f890418c25a3099807489ba68975dcd3020919e372a8fa3cd3';
+window.itBuild = '083fbf2ff90b7550d9b6708e6a631501195a11f24b5a3eefc098b55bc9af1aa0';
 window.itMB = 41;   // (what a first visit downloads: tools/build_web.ps1)
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
@@ -157,9 +157,20 @@ window.itTroops = 'troops.pck?v=bff2a10f1a6a'; window.itTroopsBytes = 3966940;
 //     window.itPage.hear(f)      the game: f(what, detail) is called with hidden | shown | upright | sideways | edges | back | cancel | keyboard | lost | typed | typing | sent
 //     window.itPage.report()     what happened on this phone, for the player to copy (nothing is ever sent by the page)
 //     window.itPage.ask(title, text, max)   a field of the page for writing: "typing" with each letter, "sent" with OK, "typed" when it closes
+//     window.itVr             a headset's own browser (Quest, Pico, Wolvic; ?vr anywhere, for tests): it plays the phone's version, with ENTER VR (client/vr/vr_view.gd)
+window.itVr = !!navigator.xr && (/OculusBrowser|Quest|Pico|Wolvic/.test(navigator.userAgent) || new URLSearchParams(location.search).has('vr'));
+if (window.itVr && window.XRWebGLBinding && XRWebGLBinding.prototype.createProjectionLayer) {      // (the eyes' pictures a little smaller than the glass and coarser at the rim: a headset's chip draws 72 of them a second)
+	const make = XRWebGLBinding.prototype.createProjectionLayer;
+	XRWebGLBinding.prototype.createProjectionLayer = function (init) {
+		const l = make.call(this, Object.assign({ scaleFactor: window.itVrScale || 0.8 }, init));
+		try { l.fixedFoveation = 1; } catch (e) { /* not every headset */ }
+		return l;
+	};
+}
 window.itPhone = (() => {
 	const q = new URLSearchParams(location.search);
 	if (q.has('no-phone')) return false;
+	if (window.itVr) return true;
 	return navigator.maxTouchPoints > 0 && (window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/.test(navigator.userAgent));
 })();
 if (window.itPhone) (function () {
@@ -1039,7 +1050,7 @@ if (window.itPhone) (function () {
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13547552,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13586840,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
