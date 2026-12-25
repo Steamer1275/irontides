@@ -125,7 +125,7 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = '6ef3d4cb29d10a022a510bedcdae6da6a57bfe92f11555cf11276bcbf99bda99';
+window.itBuild = 'd237cee78bf2756e07830bf952f7065c0dce2cb3c9726f6af948ada2a21f65c3';
 window.itMB = 41;   // (what a first visit downloads: tools/build_web.ps1)
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
@@ -235,7 +235,7 @@ if (window.itPhone) (function () {
 	const arm = () => { if (steps < 4) { steps += 1; try { history.pushState({ it: steps }, ''); } catch (e) { /* */ } } };
 	window.addEventListener('popstate', (e) => { if (!began) return; steps = (e.state && e.state.it) || 0; if (steps < 1) arm(); if (shut()) return; tell('back'); });
 	window.addEventListener('click', () => { if (!began) return; wake(); whole(); arm(); }, true);
-	window.addEventListener('touchcancel', (e) => tell('cancel', Array.from(e.changedTouches, (t) => t.identifier).join()), true);   // (before the canvas hears it: the engine makes a plain lift of it)
+	window.addEventListener('touchcancel', (e) => tell('cancel', Array.from(e.changedTouches, (t) => (window.itFingerOf ? window.itFingerOf(t.identifier) : t.identifier)).join()), true);   // (before the canvas hears it: the engine makes a plain lift of it)
 	window.addEventListener('touchend', () => { touched = Date.now(); if (began) { wake(); whole(); arm(); } }, true);
 
 	// ---- the screen stays on while a war is played (five minutes without a touch: then it may sleep)
@@ -661,6 +661,18 @@ if (window.itPhone) (function () {
 		step = { t, x: nx, y: ny, big };
 		if (nx !== x || ny !== y) { Object.defineProperty(e, 'movementX', { value: nx }); Object.defineProperty(e, 'movementY', { value: ny }); }
 	}, true);
+	// 14. Fingers by small numbers. An iPhone numbers its fingers with a 32 bit counter that is read as a signed number: any number, half of them below zero. The engine and the
+	//     game take the numbers as they come and write "no finger" as -1 or "below zero". So a finger gets the first free number from 0 up, as on Android, and gives it back when
+	//     it is lifted (the engine's touch callback asks here: tools/build_web.ps1). A finger that comes down alone begins at 0 again.
+	const fingers = [];
+	window.itFinger = (id, gone) => {
+		let n = fingers.indexOf(id);
+		if (n < 0) { n = fingers.indexOf(null); if (n < 0) n = fingers.length; fingers[n] = id; }
+		if (gone) fingers[n] = null;
+		return n;
+	};
+	window.itFingerOf = (id) => fingers.indexOf(id);
+	window.addEventListener('touchstart', (e) => { if (e.touches.length <= e.changedTouches.length) fingers.length = 0; }, true);
 	// 3. Once a frame the engine asks the graphics card whether the scissor test is on and whether a framebuffer is complete. Each
 	//    such question waits until the card has worked through everything sent so far: 18 of 30 ms of every frame on a fast PC
 	//    (2026-12-13). The page knows both answers: it sees the test being switched, and a framebuffer found complete once stays so.
@@ -958,7 +970,7 @@ if (window.itPhone) (function () {
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13483976,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13485352,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
