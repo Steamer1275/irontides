@@ -125,14 +125,16 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = '26972b6a05367fd7e332c2fafb518db848af92dfe7f96625fda2accd9dac3934';
-window.itMB = 36;   // (what a first visit downloads: tools/build_web.ps1)
+window.itBuild = '9bd1f44ae55908e99dbaa087c42f2efbb6e3c42b9f9df434a5639caecbe03a35';
+window.itMB = 41;   // (what a first visit downloads: tools/build_web.ps1)
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
-window.itSounds = 'sounds.pck?v=ac07ef35a497'; window.itSoundsBytes = 26193352;
-if (navigator.maxTouchPoints > 0 && (matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/.test(navigator.userAgent))) { window.itSounds = 'sounds_phone.pck?v=1da10a6fb393'; window.itSoundsBytes = 12926248; }
+window.itSounds = 'sounds.pck?v=39312d972392'; window.itSoundsBytes = 27866652;
+if (navigator.maxTouchPoints > 0 && (matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/.test(navigator.userAgent))) { window.itSounds = 'sounds_phone.pck?v=4b5eb69ab95e'; window.itSoundsBytes = 13926364; }
 //    The animals of the dinosaur world are another one, fetched only for somebody who picks DINOSAURS or opens the link to such a war (client/dino_pack.gd).
 window.itDinos = 'dino.pck?v=94daae6435f5'; window.itDinosBytes = 9294648;
+//    The sculpted soldiers are the third, fetched first of all of them (client/troop_pack.gd).
+window.itTroops = 'troops.pck?v=bff2a10f1a6a'; window.itTroopsBytes = 3966940;
 </script>
 <script>
 // 14. The page on a phone or a tablet (docs/MOBILE.md; tools/build_web.ps1 writes this file into index.html, in front of everything else the page does).
@@ -310,7 +312,8 @@ if (window.itPhone) (function () {
 		let html = '<h1>IRON TIDES</h1>';
 		if (back) {
 			html += `<button class="go" id="phGo">BACK TO THE WAR<small>${back.kind === 'friend' ? `with ${safe(back.host || 'your friend')}, ` : 'saved '}${ago(Date.now() - back.at)}</small></button><button class="two" id="phMenu">Main menu</button>`;
-			if (again) html += '<p class="soft">Your phone ran out of memory: the picture is a little simpler now. Closing other apps helps.</p>';
+			if (again > 1) html += '<p class="soft">Your phone ran out of memory again: the picture is as simple as it gets now. Close other apps. A new war with fewer enemies is easier for this phone.</p>';
+			else if (again) html += '<p class="soft">Your phone ran out of memory: the picture is a little simpler now. Closing other apps helps.</p>';
 			else if (!here) html += `<p class="soft">${cost}</p>`;
 		} else {
 			html += `<p>${room ? 'A friend wants you in their war.' : 'Build a base. Raise an army.<br>Destroy the enemy Cores.'}</p><button class="go" id="phGo">${room ? 'JOIN' : 'START'}</button><p class="soft">${cost}</p>`;
@@ -805,14 +808,25 @@ if (window.itPhone) (function () {
 	//    while the loading screen is up (itLoading, client_app.gd) and go on, two at a time, while the war is played.
 	//    A friend's page (?room=) begins with them when its way to the host is ready (net.gd prepare_rtc): they held up its connection.
 	//    (?prep-all: wait for all)
-	let preparing = false;
+	let preparing = false; let share = 0;
 	let stand_back = /[?&]room=/.test(location.search);
 	let was_up = false;
 	window.itPrepared = () => !preparing;
+	window.itPrepShare = () => (preparing ? share : 1);       // (0 to 1: how many of those a war needs are ready, for the loading line)
 	window.itLoading = (up) => { was_up = was_up || up; if (was_up) stand_back = up; };
 	window.itStandBack = (on) => { if (!was_up) stand_back = on; };      // (net.gd: a friend's connection is being made, or stands)
 	const ATTRIBUTES = { alpha: false, depth: true, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' };
-	if (GL && window.chrome && !window.itNoPrepare) {
+	//    Chrome sets up its WebRTC (friends by link) with the first connection a page makes, and that waits for the graphics process: with these programs
+	//    in the works a friend's page stood still for 6 s in the middle of the title screen, and a host's when the first friend knocked (2026-12-24).
+	//    So a page makes one that nobody uses before it begins with them. (?no-rtc-first: not)
+	if (window.RTCPeerConnection && !/[?&]no-rtc-first\b/.test(location.search)) {
+		const t0 = performance.now();
+		try { const first = new RTCPeerConnection(); first.createDataChannel('it'); first.close(); } catch (e) { console.warn('WebRTC', e); }
+		console.log(`[page] WebRTC set up in ${Math.round(performance.now() - t0)} ms`);
+	}
+	//    Chrome and all that is built on it, and since 2026-12-25 Safari's engine (every browser of an iPhone): there each program waited for the card alone, and the
+	//    war stood after 37 s instead of 13 (tools/webkit_probe.mjs on this PC). Firefox has no KHR_parallel_shader_compile: as ever.
+	if (GL && (window.chrome || /AppleWebKit/.test(navigator.userAgent)) && !window.itNoPrepare) {
 		const raw = {};
 		for (const f of ['createProgram', 'deleteProgram', 'linkProgram', 'useProgram', 'compileShader', 'attachShader', 'bindAttribLocation', 'transformFeedbackVaryings',
 			'getShaderParameter', 'getProgramParameter', 'getProgramInfoLog', 'getUniformLocation', 'getUniformBlockIndex', 'uniformBlockBinding', 'getAttribLocation',
@@ -907,10 +921,10 @@ if (window.itPhone) (function () {
 			for (const [vs, fs, names, out] of list.programs) {
 				if (k === later) {                // (what a war needs to begin: done when the last of them is)
 					under_way(later, 'under way');
-					while (open.length) { await new Promise((f) => { setTimeout(f, 10); }); if (gl.isContextLost()) return; sweep(); }
+					while (open.length) { await new Promise((f) => { setTimeout(f, 10); }); if (gl.isContextLost()) return; sweep(); share = (k - open.length) / later; }
 					preparing = false;
 				}
-				k += 1;
+				k += 1; share = Math.max(0, k - open.length) / later;
 				const key = keyOf([vs, fs], names, out);
 				if (asked.get(key) > 0) { asked.set(key, asked.get(key) - 1); continue; }
 				while (open.length >= (k > later && window.ironTidesPlaying ? 2 : at_once) || (k > later && stand_back)) {
@@ -944,7 +958,7 @@ if (window.itPhone) (function () {
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":12941496,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13464228,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
@@ -1025,7 +1039,16 @@ if (window.itPhone) (function () {
 	}
 	const later = (size) => ({ state: 'waiting', size, got: 0, since: 0, ms: 0, tries: 0, error: '',
 		secondsLeft() { const t = (performance.now() - this.since) / 1000; return this.got > 0 && t > 0.2 ? (this.size - this.got) * t / this.got : 1e6; } });
-	const startSounds = () => bring(window.itSoundFile, 'sounds', window.itSounds, '/sounds.pck', [3, 10, 30, 60, 120, 0], 'low');
+	// (the soldiers first, alone on the line: 4 to 5 MB, and the first Builder wants his body; the sounds begin when they are here, or after their first failure or 6 s)
+	const startSounds = async () => {
+		if (window.itTroopFile) {
+			const men = bring(window.itTroopFile, 'soldiers', window.itTroops, '/troops.pck', [2, 5, 15, 60, 0], 'high');
+			const t0 = performance.now();
+			while (window.itTroopFile.got < window.itTroopFile.size && window.itTroopFile.tries < 2 && !window.itTroopFile.error && performance.now() - t0 < 6000) await Promise.race([men, new Promise((next) => setTimeout(next, 100))]);
+		}
+		if (window.itSoundFile) bring(window.itSoundFile, 'sounds', window.itSounds, '/sounds.pck', [3, 10, 30, 60, 120, 0], 'low');
+	};
+	if (window.itTroops) window.itTroopFile = later(window.itTroopsBytes);
 	if (window.itSounds) window.itSoundFile = later(window.itSoundsBytes);
 	if (window.itDinos) {
 		// (somebody is waiting for this one: tried again soon, and after six tries the game says so; picking DINOSAURS or START once more begins anew)
@@ -1039,7 +1062,7 @@ if (window.itPhone) (function () {
 		onProgress: (done, total) => {
 			moved = Date.now();
 			if (total > 0) {
-				if (done >= total && !loaded && window.itSoundFile) startSounds();
+				if (done >= total && !loaded) startSounds();
 				loaded = done >= total;
 				if (window.itPage) window.itPage.progress(done, total);
 				fill.style.width = `${Math.min(100, 100 * done / total)}%`;
