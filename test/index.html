@@ -125,7 +125,7 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = '9bd1f44ae55908e99dbaa087c42f2efbb6e3c42b9f9df434a5639caecbe03a35';
+window.itBuild = '6ef3d4cb29d10a022a510bedcdae6da6a57bfe92f11555cf11276bcbf99bda99';
 window.itMB = 41;   // (what a first visit downloads: tools/build_web.ps1)
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
@@ -958,7 +958,7 @@ if (window.itPhone) (function () {
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13464228,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13483976,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
