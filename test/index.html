@@ -135,7 +135,7 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = 'a6c051c7ecd3c5404dbb862a931156bd9b952d992c0eb0b9e2f677ff25d1a93d';
+window.itBuild = 'cd453db7d027f9f890418c25a3099807489ba68975dcd3020919e372a8fa3cd3';
 window.itMB = 41;   // (what a first visit downloads: tools/build_web.ps1)
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
@@ -339,7 +339,7 @@ if (window.itPhone) (function () {
 	let begun; window.itBegun = new Promise((f) => { begun = f; });     // (the graphics programs wait for it: shell.html 7.)
 	function goBack() {
 		window.itGoOn = back.kind;
-		if (back.kind !== 'friend' || room) return;
+		if (back.kind !== 'friend' || room || !back.room) return;      // (no room code: the page that a friend's PC game serves, its address is the war)
 		url.searchParams.set('room', back.room); if (back.world) url.searchParams.set('world', back.world);      // (the game reads the friend's war out of the address)
 		history.replaceState(null, '', url);
 	}
@@ -350,17 +350,18 @@ if (window.itPhone) (function () {
 		const start = () => { began = true; loading = true; touched = Date.now(); root.classList.add('on'); whole(); arm(); wake(); light(); progress(0, 0); begun(); go(); };
 		if (installed) { if (back) goBack(); start(); return; }   // (opened from the Home Screen: it has the whole screen, one touch less)
 		let html = '<h1>IRON TIDES</h1>';
+		const friend = room !== '' || !(window.itSolo === true || url.searchParams.has('solo'));      // (a friend's link; the page that a friend's PC game serves is one too: it only joins)
 		if (back) {
 			html += `<button class="go" id="phGo">BACK TO THE WAR<small>${back.kind === 'friend' ? `with ${safe(back.host || 'your friend')}, ` : 'saved '}${ago(Date.now() - back.at)}</small></button><button class="two" id="phMenu">Main menu</button>`;
 			if (again > 1) html += '<p class="soft">Your phone ran out of memory again: the picture is as simple as it gets now. Close other apps. A new war with fewer enemies is easier for this phone.</p>';
 			else if (again) html += '<p class="soft">Your phone ran out of memory: the picture is a little simpler now. Closing other apps helps.</p>';
 			else if (!here) html += `<p class="soft">${cost}</p>`;
 		} else {
-			html += `<p>${room ? 'A friend wants you in their war.' : 'Build a base. Raise an army.<br>Destroy the enemy Cores.'}</p><button class="go" id="phGo">${room ? 'JOIN' : 'START'}</button><p class="soft">${cost}</p>`;
+			html += `<p>${friend ? 'A friend wants you in their war.' : 'Build a base. Raise an army.<br>Destroy the enemy Cores.'}</p><button class="go" id="phGo">${friend ? 'JOIN' : 'START'}</button><p class="soft">${cost}</p>`;
 		}
 		// (an iPhone's Safari: its bars stay. The Home Screen's copy has none; it keeps its wars apart from Safari's, so it is said before the first one, three times at most)
 		const said = store.get('itHint') || 0;
-		if (apple && !room && !back && !root.requestFullscreen && said < 3) {
+		if (apple && !friend && !back && !root.requestFullscreen && said < 3) {
 			store.set('itHint', said + 1);
 			html += `<div class="tip">${SHARE}<span>For the whole screen: Share, then<br><b>Add to Home Screen</b>, and start from there.</span></div>`;
 		}
@@ -1038,7 +1039,7 @@ if (window.itPhone) (function () {
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13486568,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13547552,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
