@@ -96,7 +96,7 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 #turn svg { width: 190px; height: 190px; }
 #turn .ph { transform-origin: 100px 100px; animation: turn 2.8s ease-in-out infinite; }
 @keyframes turn { 0%, 22% { transform: rotate(0deg); } 55%, 88% { transform: rotate(-90deg); } 100% { transform: rotate(0deg); } }
-@media (orientation: portrait) { html.phone.on #turn { display: flex; } }
+@media (orientation: portrait) { html.phone.on:not(.vr) #turn { display: flex; } }
 
 /* writing something: a field of the page itself at the top edge, clear of the phone's keyboard */
 #ask { display: none; position: fixed; left: 0; right: 0; top: 0; z-index: 25; gap: 10px; align-items: center; padding: calc(10px + var(--env-t)) calc(14px + var(--env-r)) 10px calc(14px + var(--env-l)); background: #13222e; box-shadow: 0 4px 24px rgba(0,0,0,.6); }
@@ -135,7 +135,7 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = '083fbf2ff90b7550d9b6708e6a631501195a11f24b5a3eefc098b55bc9af1aa0';
+window.itBuild = '310be94d77f3a38f8faf206297cd32c67014072665487ec9e8d7423e84b08e15';
 window.itMB = 41;   // (what a first visit downloads: tools/build_web.ps1)
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
@@ -159,11 +159,12 @@ window.itTroops = 'troops.pck?v=bff2a10f1a6a'; window.itTroopsBytes = 3966940;
 //     window.itPage.ask(title, text, max)   a field of the page for writing: "typing" with each letter, "sent" with OK, "typed" when it closes
 //     window.itVr             a headset's own browser (Quest, Pico, Wolvic; ?vr anywhere, for tests): it plays the phone's version, with ENTER VR (client/vr/vr_view.gd)
 window.itVr = !!navigator.xr && (/OculusBrowser|Quest|Pico|Wolvic/.test(navigator.userAgent) || new URLSearchParams(location.search).has('vr'));
-if (window.itVr && window.XRWebGLBinding && XRWebGLBinding.prototype.createProjectionLayer) {      // (the eyes' pictures a little smaller than the glass and coarser at the rim: a headset's chip draws 72 of them a second)
-	const make = XRWebGLBinding.prototype.createProjectionLayer;
+if (window.itVr && window.XRWebGLBinding && XRWebGLBinding.prototype.createProjectionLayer) {      // (the eyes' pictures: the headset's own recommended size, a little coarser at the rim.
+	const make = XRWebGLBinding.prototype.createProjectionLayer;                                      //  0.8 and the coarsest rim made letters hard to read. To compare: ?vr-scale=0.8&vr-fov=1)
+	const vq = new URLSearchParams(location.search);
 	XRWebGLBinding.prototype.createProjectionLayer = function (init) {
-		const l = make.call(this, Object.assign({ scaleFactor: window.itVrScale || 0.8 }, init));
-		try { l.fixedFoveation = 1; } catch (e) { /* not every headset */ }
+		const l = make.call(this, Object.assign({ scaleFactor: +vq.get('vr-scale') || window.itVrScale || 1 }, init));
+		try { l.fixedFoveation = vq.has('vr-fov') ? +vq.get('vr-fov') : 0.5; } catch (e) { /* not every headset */ }
 		return l;
 	};
 }
@@ -230,7 +231,8 @@ if (window.itPhone) (function () {
 	//      Held upright the game goes on as if it were held sideways, behind the picture that says "turn your phone": its screens are only made for sideways, and nothing is laid out twice.
 	const realW = Object.getOwnPropertyDescriptor(window, 'innerWidth').get, realH = Object.getOwnPropertyDescriptor(window, 'innerHeight').get;
 	const portrait = window.matchMedia('(orientation: portrait)');
-	const upright = () => portrait.matches;
+	const upright = () => !window.itVr && portrait.matches;      // (a headset is not turned, however narrow its browser window is pulled)
+	if (window.itVr) root.classList.add('vr');
 	Object.defineProperty(window, 'innerWidth', { configurable: true, get: () => (upright() ? Math.max(realW.call(window), realH.call(window)) : realW.call(window)) });
 	Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => (upright() ? Math.min(realW.call(window), realH.call(window)) : realH.call(window)) });
 
@@ -308,10 +310,28 @@ if (window.itPhone) (function () {
 	let away = 0;
 	window.itSleeps = () => document.hidden && !!away && Date.now() - away > 5000 && (war.alone || !war.play);      // (shell.html 2.: no frames then)
 	const note = (how) => { const w = store.get('itWar'); if (w) store.set('itWar', { ...w, at: Date.now(), left: how }); };
-	document.addEventListener('visibilitychange', () => {
-		if (document.hidden) { away = Date.now(); tell('hidden'); note('hidden'); mute(); write(); }
+	// (a headset: the Meta button lays the system's menu over the war, or the headset is taken off, and the page itself may stay "visible": the session says it)
+	let xr = null, gone = false;
+	const seen = () => {
+		const off = document.hidden || (!!xr && xr.visibilityState !== 'visible');
+		if (xr && off === gone) return;
+		gone = off;
+		if (off) { away = Date.now(); tell('hidden'); note('hidden'); mute(); write(); }
 		else { const s = away ? (Date.now() - away) / 1000 : 0; away = 0; touched = Date.now(); note(''); wake(); soon(); light(); tell('shown', s.toFixed(1)); }
-	});
+	};
+	document.addEventListener('visibilitychange', seen);
+	if (window.itVr) {
+		const enter = navigator.xr.requestSession.bind(navigator.xr);
+		navigator.xr.requestSession = (...a) => enter(...a).then((s) => {
+			xr = s; gone = document.hidden; window.itXr = true;      // (shell.html 2.: the page's own frames stop now, that is not a page in the background)
+			s.addEventListener('visibilitychange', seen);
+			s.addEventListener('end', () => { window.itXr = false; xr = null; if (gone && !document.hidden) { gone = false; seen(); } });   // (ended from the system's menu: the war goes on)
+			// (72 pictures a second, not 90: more time for each. A war on this processor does not always make even that.)
+			const hz = +q.get('vr-hz') || 72;
+			if (s.updateTargetFrameRate && s.supportedFrameRates && Array.from(s.supportedFrameRates).includes(hz)) s.updateTargetFrameRate(hz).catch(() => {});
+			return s;
+		});
+	}
 	window.addEventListener('pagehide', () => { if (!leaving) note('closed'); write(); });
 	document.addEventListener('freeze', () => { note('hidden'); write(); });
 
@@ -537,7 +557,7 @@ if (window.itPhone) (function () {
 	try {
 		const clock = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100)'], { type: 'text/javascript' })));
 		// (window.itBehindN counts the frames it gave: the game's frame rate means nothing while it rises, client/systems/auto_detail.gd)
-		clock.onmessage = () => { if (window.itSleeps && window.itSleeps()) return; if (document.hidden || performance.now() - lastReal > 400) { window.itBehindN = (window.itBehindN || 0) + 1; run(performance.now()); } };
+		clock.onmessage = () => { if (window.itSleeps && window.itSleeps()) return; if (document.hidden || (!window.itXr && performance.now() - lastReal > 400)) { window.itBehindN = (window.itBehindN || 0) + 1; run(performance.now()); } };
 	} catch (e) { console.warn('no background clock', e); }
 	// 7. Relays for friends whose networks allow no direct connection: turn.json beside this page, {} = none. {"servers": [{"urls": [...], "username": "u",
 	//    "credential": "p"}]} or {"url": "https://..."} of a service that answers with such a list. Read by net/rtc_session.gd ice_config() at each join;
@@ -1050,7 +1070,7 @@ if (window.itPhone) (function () {
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13586840,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13603364,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
