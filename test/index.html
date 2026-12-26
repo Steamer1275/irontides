@@ -135,7 +135,7 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = '1f68fc7ec93449c8ff66e4289846d95eadb94a87669dd51cf949a42ce6b6499d';
+window.itBuild = '5e0e3b3ef6a0a3e6257e2fce98556f80ff164ac52eb6c8f459fa8ddf1cc7f867';
 window.itMB = 41;   // (what a first visit downloads: tools/build_web.ps1)
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
@@ -163,8 +163,11 @@ if (window.itVr && window.XRWebGLBinding && XRWebGLBinding.prototype.createProje
 	const make = XRWebGLBinding.prototype.createProjectionLayer;                                      //  0.8 and the coarsest rim made letters hard to read. To compare: ?vr-scale=0.8&vr-fov=1)
 	const vq = new URLSearchParams(location.search);
 	XRWebGLBinding.prototype.createProjectionLayer = function (init) {
-		const l = make.call(this, Object.assign({ scaleFactor: +vq.get('vr-scale') || window.itVrScale || 1 }, init));
-		try { l.fixedFoveation = vq.has('vr-fov') ? +vq.get('vr-fov') : 0.5; } catch (e) { /* not every headset */ }
+		// (a Quest 2 or Pro has half the strength of a 3; and whoever could not keep up last time, at the coarsest, gets a little fewer points)
+		let slow = 0; try { slow = +localStorage.getItem('itVrSlow') || 0; } catch (e) { /* no memory */ }
+		const l = make.call(this, Object.assign({ scaleFactor: +vq.get('vr-scale') || (/Quest 2|Quest Pro/.test(navigator.userAgent) ? 0.9 : 1) * (slow ? 0.88 : 1) }, init));
+		window.itFov = (v, pace) => { try { if (pace !== undefined) localStorage.setItem('itVrSlow', pace > 1 ? 1 : 0); } catch (e) { /* no memory */ } try { l.fixedFoveation = vq.has('vr-fov') ? +vq.get('vr-fov') : v; } catch (e) { /* not every headset */ } };      // (coarser while it does not keep up: VrView._set_pace)
+		window.itFov(0.5);
 		return l;
 	};
 }
@@ -227,14 +230,17 @@ if (window.itPhone) (function () {
 	//      tenth of the strength. Two are sharp enough for letters at arm's length and need less than half of the memory. (?dpr-max=3)
 	const realDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio').get;
 	const most = +q.get('dpr-max') || (again > 1 ? 1.25 : again > 0 ? 1.5 : 2);
-	Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => Math.min(realDpr.call(window), most) });
+	Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => (window.itXr ? 1 : Math.min(realDpr.call(window), most)) });
+	//      With a headset on the interface is always drawn 1280 x 720, however large the browser's window is: as fine as a headset shows it on the tablet, and every player sees
+	//      the same layout. (Finer costs its chip a lot, and thin lines crawl.) ?vr-win=1600x900
+	const worn = (q.get('vr-win') || '1280x720').split('x').map(Number);
 	//      Held upright the game goes on as if it were held sideways, behind the picture that says "turn your phone": its screens are only made for sideways, and nothing is laid out twice.
 	const realW = Object.getOwnPropertyDescriptor(window, 'innerWidth').get, realH = Object.getOwnPropertyDescriptor(window, 'innerHeight').get;
 	const portrait = window.matchMedia('(orientation: portrait)');
 	const upright = () => !window.itVr && portrait.matches;      // (a headset is not turned, however narrow its browser window is pulled)
 	if (window.itVr) root.classList.add('vr');
-	Object.defineProperty(window, 'innerWidth', { configurable: true, get: () => (upright() ? Math.max(realW.call(window), realH.call(window)) : realW.call(window)) });
-	Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => (upright() ? Math.min(realW.call(window), realH.call(window)) : realH.call(window)) });
+	Object.defineProperty(window, 'innerWidth', { configurable: true, get: () => (window.itXr ? worn[0] : upright() ? Math.max(realW.call(window), realH.call(window)) : realW.call(window)) });
+	Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => (window.itXr ? worn[1] : upright() ? Math.min(realW.call(window), realH.call(window)) : realH.call(window)) });
 
 	// ---- telling the game
 	let ear = null;
@@ -1008,7 +1014,7 @@ if (window.itPhone) (function () {
 
 		const prepare = async () => {
 			const t0 = performance.now();
-			const res = await fetch(window.itPhone ? 'programs_phone.json' : 'programs.json');     // (a phone's preset draws with others: 18 of the PC's 335 were of use)
+			const res = await fetch(window.itVr ? 'programs_vr.json' : window.itPhone ? 'programs_phone.json' : 'programs.json');     // (both eyes at once: programs of their own; without them the menu stood still again and again for 12 s after ENTER VR)     // (a phone's preset draws with others: 18 of the PC's 335 were of use)
 			if (!res.ok) return;
 			const list = await res.json();
 			const gl = document.getElementById('canvas').getContext('webgl2', ATTRIBUTES);
@@ -1070,7 +1076,7 @@ if (window.itPhone) (function () {
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13636404,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13641332,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
