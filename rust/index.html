@@ -77,7 +77,7 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 #turn svg { width: 190px; height: 190px; }
 #turn .ph { transform-origin: 100px 100px; animation: turn 2.8s ease-in-out infinite; }
 @keyframes turn { 0%, 22% { transform: rotate(0deg); } 55%, 88% { transform: rotate(-90deg); } 100% { transform: rotate(0deg); } }
-@media (orientation: portrait) { html.phone.on #turn { display: flex; } }
+@media (orientation: portrait) { html.phone.on:not(.vr) #turn { display: flex; } }
 
 /* writing something: a field of the page itself at the top edge, clear of the phone's keyboard */
 #ask { display: none; position: fixed; left: 0; right: 0; top: 0; z-index: 25; gap: 10px; align-items: center; padding: calc(10px + var(--env-t)) calc(14px + var(--env-r)) 10px calc(14px + var(--env-l)); background: #13222e; box-shadow: 0 4px 24px rgba(0,0,0,.6); }
@@ -116,7 +116,7 @@ html.phone #status > h1, html.phone #status > p, html.phone #status > #bar { dis
 // What the game needs from a page that a friend opens from somebody's PC (docs/agents/browser.md).
 // 0. The build's fingerprint (a hash of index.pck, written here by tools/build_web.ps1): the game keeps the islands it generated between
 //    visits only for the very build that made them (src/shared/terrain/island_cache.gd). Empty: nothing is kept.
-window.itBuild = '74e53d7a9dab479fa85b8df33403b2e3083f513f3c19af264a2ec189beb10d68';
+window.itBuild = '5e0e3b3ef6a0a3e6257e2fce98556f80ff164ac52eb6c8f459fa8ddf1cc7f867';
 window.itMB = 41;   // (what a first visit downloads: tools/build_web.ps1)
 // 9. The website's page: most of the sounds are in a file of their own, fetched after the game (below, startSounds; client/audio/late_sounds.gd).
 //    tools/split_pck.py writes its name and size here. Empty: the sounds are in index.pck.
@@ -138,9 +138,24 @@ window.itTroops = 'troops.pck?v=bff2a10f1a6a'; window.itTroopsBytes = 3966940;
 //     window.itPage.hear(f)      the game: f(what, detail) is called with hidden | shown | upright | sideways | edges | back | cancel | keyboard | lost | typed | typing | sent
 //     window.itPage.report()     what happened on this phone, for the player to copy (nothing is ever sent by the page)
 //     window.itPage.ask(title, text, max)   a field of the page for writing: "typing" with each letter, "sent" with OK, "typed" when it closes
+//     window.itVr             a headset's own browser (Quest, Pico, Wolvic; ?vr anywhere, for tests): it plays the phone's version, with ENTER VR (client/vr/vr_view.gd)
+window.itVr = !!navigator.xr && (/OculusBrowser|Quest|Pico|Wolvic/.test(navigator.userAgent) || new URLSearchParams(location.search).has('vr'));
+if (window.itVr && window.XRWebGLBinding && XRWebGLBinding.prototype.createProjectionLayer) {      // (the eyes' pictures: the headset's own recommended size, a little coarser at the rim.
+	const make = XRWebGLBinding.prototype.createProjectionLayer;                                      //  0.8 and the coarsest rim made letters hard to read. To compare: ?vr-scale=0.8&vr-fov=1)
+	const vq = new URLSearchParams(location.search);
+	XRWebGLBinding.prototype.createProjectionLayer = function (init) {
+		// (a Quest 2 or Pro has half the strength of a 3; and whoever could not keep up last time, at the coarsest, gets a little fewer points)
+		let slow = 0; try { slow = +localStorage.getItem('itVrSlow') || 0; } catch (e) { /* no memory */ }
+		const l = make.call(this, Object.assign({ scaleFactor: +vq.get('vr-scale') || (/Quest 2|Quest Pro/.test(navigator.userAgent) ? 0.9 : 1) * (slow ? 0.88 : 1) }, init));
+		window.itFov = (v, pace) => { try { if (pace !== undefined) localStorage.setItem('itVrSlow', pace > 1 ? 1 : 0); } catch (e) { /* no memory */ } try { l.fixedFoveation = vq.has('vr-fov') ? +vq.get('vr-fov') : v; } catch (e) { /* not every headset */ } };      // (coarser while it does not keep up: VrView._set_pace)
+		window.itFov(0.5);
+		return l;
+	};
+}
 window.itPhone = (() => {
 	const q = new URLSearchParams(location.search);
 	if (q.has('no-phone')) return false;
+	if (window.itVr) return true;
 	return navigator.maxTouchPoints > 0 && (window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/.test(navigator.userAgent));
 })();
 if (window.itPhone) (function () {
@@ -196,13 +211,17 @@ if (window.itPhone) (function () {
 	//      tenth of the strength. Two are sharp enough for letters at arm's length and need less than half of the memory. (?dpr-max=3)
 	const realDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio').get;
 	const most = +q.get('dpr-max') || (again > 1 ? 1.25 : again > 0 ? 1.5 : 2);
-	Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => Math.min(realDpr.call(window), most) });
+	Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => (window.itXr ? 1 : Math.min(realDpr.call(window), most)) });
+	//      With a headset on the interface is always drawn 1280 x 720, however large the browser's window is: as fine as a headset shows it on the tablet, and every player sees
+	//      the same layout. (Finer costs its chip a lot, and thin lines crawl.) ?vr-win=1600x900
+	const worn = (q.get('vr-win') || '1280x720').split('x').map(Number);
 	//      Held upright the game goes on as if it were held sideways, behind the picture that says "turn your phone": its screens are only made for sideways, and nothing is laid out twice.
 	const realW = Object.getOwnPropertyDescriptor(window, 'innerWidth').get, realH = Object.getOwnPropertyDescriptor(window, 'innerHeight').get;
 	const portrait = window.matchMedia('(orientation: portrait)');
-	const upright = () => portrait.matches;
-	Object.defineProperty(window, 'innerWidth', { configurable: true, get: () => (upright() ? Math.max(realW.call(window), realH.call(window)) : realW.call(window)) });
-	Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => (upright() ? Math.min(realW.call(window), realH.call(window)) : realH.call(window)) });
+	const upright = () => !window.itVr && portrait.matches;      // (a headset is not turned, however narrow its browser window is pulled)
+	if (window.itVr) root.classList.add('vr');
+	Object.defineProperty(window, 'innerWidth', { configurable: true, get: () => (window.itXr ? worn[0] : upright() ? Math.max(realW.call(window), realH.call(window)) : realW.call(window)) });
+	Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => (window.itXr ? worn[1] : upright() ? Math.min(realW.call(window), realH.call(window)) : realH.call(window)) });
 
 	// ---- telling the game
 	let ear = null;
@@ -278,10 +297,28 @@ if (window.itPhone) (function () {
 	let away = 0;
 	window.itSleeps = () => document.hidden && !!away && Date.now() - away > 5000 && (war.alone || !war.play);      // (shell.html 2.: no frames then)
 	const note = (how) => { const w = store.get('itWar'); if (w) store.set('itWar', { ...w, at: Date.now(), left: how }); };
-	document.addEventListener('visibilitychange', () => {
-		if (document.hidden) { away = Date.now(); tell('hidden'); note('hidden'); mute(); write(); }
+	// (a headset: the Meta button lays the system's menu over the war, or the headset is taken off, and the page itself may stay "visible": the session says it)
+	let xr = null, gone = false;
+	const seen = () => {
+		const off = document.hidden || (!!xr && xr.visibilityState !== 'visible');
+		if (xr && off === gone) return;
+		gone = off;
+		if (off) { away = Date.now(); tell('hidden'); note('hidden'); mute(); write(); }
 		else { const s = away ? (Date.now() - away) / 1000 : 0; away = 0; touched = Date.now(); note(''); wake(); soon(); light(); tell('shown', s.toFixed(1)); }
-	});
+	};
+	document.addEventListener('visibilitychange', seen);
+	if (window.itVr) {
+		const enter = navigator.xr.requestSession.bind(navigator.xr);
+		navigator.xr.requestSession = (...a) => enter(...a).then((s) => {
+			xr = s; gone = document.hidden; window.itXr = true;      // (shell.html 2.: the page's own frames stop now, that is not a page in the background)
+			s.addEventListener('visibilitychange', seen);
+			s.addEventListener('end', () => { window.itXr = false; xr = null; if (gone && !document.hidden) { gone = false; seen(); } });   // (ended from the system's menu: the war goes on)
+			// (72 pictures a second, not 90: more time for each. A war on this processor does not always make even that.)
+			const hz = +q.get('vr-hz') || 72;
+			if (s.updateTargetFrameRate && s.supportedFrameRates && Array.from(s.supportedFrameRates).includes(hz)) s.updateTargetFrameRate(hz).catch(() => {});
+			return s;
+		});
+	}
 	window.addEventListener('pagehide', () => { if (!leaving) note('closed'); write(); });
 	document.addEventListener('freeze', () => { note('hidden'); write(); });
 
@@ -320,7 +357,7 @@ if (window.itPhone) (function () {
 	let begun; window.itBegun = new Promise((f) => { begun = f; });     // (the graphics programs wait for it: shell.html 7.)
 	function goBack() {
 		window.itGoOn = back.kind;
-		if (back.kind !== 'friend' || room) return;
+		if (back.kind !== 'friend' || room || !back.room) return;      // (no room code: the page that a friend's PC game serves, its address is the war)
 		url.searchParams.set('room', back.room); if (back.world) url.searchParams.set('world', back.world);      // (the game reads the friend's war out of the address)
 		history.replaceState(null, '', url);
 	}
@@ -331,17 +368,18 @@ if (window.itPhone) (function () {
 		const start = () => { began = true; loading = true; touched = Date.now(); root.classList.add('on'); whole(); arm(); wake(); light(); progress(0, 0); begun(); go(); };
 		if (installed) { if (back) goBack(); start(); return; }   // (opened from the Home Screen: it has the whole screen, one touch less)
 		let html = '<h1>IRON TIDES</h1>';
+		const friend = room !== '' || !(window.itSolo === true || url.searchParams.has('solo'));      // (a friend's link; the page that a friend's PC game serves is one too: it only joins)
 		if (back) {
 			html += `<button class="go" id="phGo">BACK TO THE WAR<small>${back.kind === 'friend' ? `with ${safe(back.host || 'your friend')}, ` : 'saved '}${ago(Date.now() - back.at)}</small></button><button class="two" id="phMenu">Main menu</button>`;
 			if (again > 1) html += '<p class="soft">Your phone ran out of memory again: the picture is as simple as it gets now. Close other apps. A new war with fewer enemies is easier for this phone.</p>';
 			else if (again) html += '<p class="soft">Your phone ran out of memory: the picture is a little simpler now. Closing other apps helps.</p>';
 			else if (!here) html += `<p class="soft">${cost}</p>`;
 		} else {
-			html += `<p>${room ? 'A friend wants you in their war.' : 'Build a base. Raise an army.<br>Destroy the enemy Cores.'}</p><button class="go" id="phGo">${room ? 'JOIN' : 'START'}</button><p class="soft">${cost}</p>`;
+			html += `<p>${friend ? 'A friend wants you in their war.' : 'Build a base. Raise an army.<br>Destroy the enemy Cores.'}</p><button class="go" id="phGo">${friend ? 'JOIN' : 'START'}</button><p class="soft">${cost}</p>`;
 		}
 		// (an iPhone's Safari: its bars stay. The Home Screen's copy has none; it keeps its wars apart from Safari's, so it is said before the first one, three times at most)
 		const said = store.get('itHint') || 0;
-		if (apple && !room && !back && !root.requestFullscreen && said < 3) {
+		if (apple && !friend && !back && !root.requestFullscreen && said < 3) {
 			store.set('itHint', said + 1);
 			html += `<div class="tip">${SHARE}<span>For the whole screen: Share, then<br><b>Add to Home Screen</b>, and start from there.</span></div>`;
 		}
@@ -506,7 +544,7 @@ if (window.itPhone) (function () {
 	try {
 		const clock = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100)'], { type: 'text/javascript' })));
 		// (window.itBehindN counts the frames it gave: the game's frame rate means nothing while it rises, client/systems/auto_detail.gd)
-		clock.onmessage = () => { if (window.itSleeps && window.itSleeps()) return; if (document.hidden || performance.now() - lastReal > 400) { window.itBehindN = (window.itBehindN || 0) + 1; run(performance.now()); } };
+		clock.onmessage = () => { if (window.itSleeps && window.itSleeps()) return; if (document.hidden || (!window.itXr && performance.now() - lastReal > 400)) { window.itBehindN = (window.itBehindN || 0) + 1; run(performance.now()); } };
 	} catch (e) { console.warn('no background clock', e); }
 	// 7. Relays for friends whose networks allow no direct connection: turn.json beside this page, {} = none. {"servers": [{"urls": [...], "username": "u",
 	//    "credential": "p"}]} or {"url": "https://..."} of a service that answers with such a list. Read by net/rtc_session.gd ice_config() at each join;
@@ -957,7 +995,7 @@ if (window.itPhone) (function () {
 
 		const prepare = async () => {
 			const t0 = performance.now();
-			const res = await fetch(window.itPhone ? 'programs_phone.json' : 'programs.json');     // (a phone's preset draws with others: 18 of the PC's 335 were of use)
+			const res = await fetch(window.itVr ? 'programs_vr.json' : window.itPhone ? 'programs_phone.json' : 'programs.json');     // (both eyes at once: programs of their own; without them the menu stood still again and again for 12 s after ENTER VR)     // (a phone's preset draws with others: 18 of the PC's 335 were of use)
 			if (!res.ok) return;
 			const list = await res.json();
 			const gl = document.getElementById('canvas').getContext('webgl2', ATTRIBUTES);
@@ -1019,7 +1057,7 @@ if (window.itPhone) (function () {
 <script src="index.js"></script>
 <script>
 (function () {
-	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13487656,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":13641332,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 	const box = document.getElementById('status');
 	const text = document.getElementById('text');
 	const fill = document.getElementById('fill');
